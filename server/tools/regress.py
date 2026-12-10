@@ -89,8 +89,9 @@ def main() -> None:
     ap.add_argument("ids", nargs="*", help="task ids (default: all)")
     ap.add_argument("-n", type=int, default=1, help="runs per task")
     ap.add_argument("--url", default="http://localhost:8890")
+    ap.add_argument("--tasks", type=Path, default=HERE / "tasks.json", help="task set file")
     args = ap.parse_args()
-    tasks = json.loads((HERE / "tasks.json").read_text())
+    tasks = json.loads(args.tasks.read_text())
     if args.ids:
         tasks = [t for t in tasks if t["id"] in args.ids]
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
