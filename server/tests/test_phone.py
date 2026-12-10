@@ -81,3 +81,45 @@ def test_double_tap_clicks_twice_without_moving_in_between(tmp_path, monkeypatch
     asyncio.run(p.double_tap(0.5, 0.6))
     sent = p.device.sent
     assert sent[-2:] == ["click", "click"] and "click" not in sent[:-2]
+
+
+def drifted(tmp_path, misses):
+    """Each tap: a big first miss, then the correction lands on target (so the miss was real)."""
+    landings = []
+    for target, landed in misses:
+        landings += [landed, target]
+    return phone(tmp_path, landings)
+
+
+def test_confirmed_misses_one_way_refit_the_span(tmp_path):
+    # iPhone 11, 2026-12-10: the height span went 939 -> ~1188 units; moves landed at ~0.84x of the aim
+    targets = [(0.3, 0.45), (0.3, 0.6), (0.3, 0.75)]
+    p = drifted(tmp_path, [(t, (t[0], t[1] * 0.84)) for t in targets])
+    for t in targets:
+        asyncio.run(p.tap(*t, aim=True))
+    assert 1080 < p.span["h"] < 1150 and p.span["w"] == 427
+    assert json.loads((tmp_path / "c.json").read_text())["h"] == p.span["h"]
+    assert list(tmp_path.glob("c.*.bak.json"))  # the calibration it replaced is kept
+
+
+def test_misreadings_do_not_refit(tmp_path):
+    # the correction round lands far off too: the first reading may have been something else on screen
+    p = phone(tmp_path, [(0.3, 0.3), (0.3, 0.75), (0.3, 0.6)] * 3)
+    for _ in range(3):
+        asyncio.run(p.tap(0.3, 0.45, aim=True))
+    assert p.span["h"] == 939
+
+
+def test_misses_both_ways_do_not_refit(tmp_path):
+    p = drifted(tmp_path, [((0.3, 0.45), (0.3, 0.37)), ((0.3, 0.6), (0.3, 0.68)), ((0.3, 0.75), (0.3, 0.67))])
+    for t in [(0.3, 0.45), (0.3, 0.6), (0.3, 0.75)]:
+        asyncio.run(p.tap(*t, aim=True))
+    assert p.span["h"] == 939
+
+
+def test_one_target_missed_again_fits_the_scale_alone(tmp_path):
+    # the calculator's first key, missed three times the same way: no spread to fit a line through
+    p = drifted(tmp_path, [((0.14, 0.77), (0.14, 0.65))] * 3)
+    for _ in range(3):
+        asyncio.run(p.tap(0.14, 0.77, aim=True))
+    assert p.span["h"] == round(939 / (0.65 / 0.77))

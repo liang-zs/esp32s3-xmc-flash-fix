@@ -30,6 +30,7 @@ AIM_TOLERANCE = 0.008   # screen fraction; a bigger miss is corrected before pre
 AIM_ROUNDS = 3          # find-and-correct rounds before pressing anyway (each correction is a move that can miss too)
 SPOT_WAIT = 0.55        # seconds after a wiggle before its frame is used (AirPlay shows it ~0.2-0.35 s later)
 MAX_MISS = 0.06         # bigger misses are still corrected, but not learned from (they may be misreadings)
+DRIFT_CONFIRM = 3       # big misses on one axis, all the same way and each confirmed by the next round, refit the span
 
 
 class Phone:
@@ -45,6 +46,10 @@ class Phone:
         # a straight-line fit through them corrects every later move, so taps get better as the agent works
         self._seen = {axis: deque(map(tuple, (saved or {}).get("seen", {}).get(axis, [])), maxlen=12)
                       for axis in ("x", "y")}
+        # big first-round misses (commanded fraction, landed) that the correction round confirmed were real:
+        # the span itself has drifted (iPhone 11, 2026-12-10: height 939 -> ~1188 units), which the line fit
+        # through small misses cannot follow, so enough of them refit the span (_refit)
+        self._drift = {"x": [], "y": []}
 
     @property
     def calibrated(self) -> bool:
@@ -171,15 +176,56 @@ class Phone:
             fx, fy = found
             log.info("aim (%.3f, %.3f) round %d: pointer at (%.3f, %.3f), error (%+.3f, %+.3f)",
                      x, y, round_ + 1, fx, fy, fx - x, fy - y)
-            if round_ == 0 and max(abs(fx - x), abs(fy - y)) <= MAX_MISS:  # learn normal drift, not a misreading
-                self._seen["x"].append((self._fix(x, "x"), fx))
-                self._seen["y"].append((self._fix(y, "y"), fy))
-                self._save()
+            if round_ == 0:
+                first = {"x": (self._fix(x, "x"), fx, x), "y": (self._fix(y, "y"), fy, y)}
+                if max(abs(fx - x), abs(fy - y)) <= MAX_MISS:  # learn normal drift, not a misreading
+                    self._seen["x"].append(first["x"][:2])
+                    self._seen["y"].append(first["y"][:2])
+                    self._save()
+            elif round_ == 1 and max(abs(fx - x), abs(fy - y)) <= MAX_MISS:
+                # the correction worked, so the big first miss was a real landing, not a misreading
+                for axis, (commanded, landed, target) in first.items():
+                    if abs(landed - target) > MAX_MISS:
+                        self._note_drift(axis, commanded, landed, target)
             if abs(fx - x) <= AIM_TOLERANCE and abs(fy - y) <= AIM_TOLERANCE:
                 return
             dx, dy = round((x - fx) * self.span["w"]), round((y - fy) * self.span["h"])
             await self.device.send(f"move {dx} {dy}")
             self._pos = (self._pos[0] + dx, self._pos[1] + dy)
+
+    def _note_drift(self, axis: str, commanded: float, landed: float, target: float) -> None:
+        drift = self._drift[axis]
+        if drift and (drift[-1][1] - drift[-1][2] > 0) != (landed - target > 0):
+            drift.clear()  # misses both ways are noise, not a drifted span
+        drift.append((commanded, landed, target))
+        if len(drift) >= DRIFT_CONFIRM:
+            self._refit(axis)
+
+    def _refit(self, axis: str) -> None:
+        """Fit landed = a * commanded (+ b) through the confirmed misses and recent landings; rescale the span by a.
+
+        Moving from the corner, zero units lands at zero, so with the points bunched together (one target
+        missed again and again) the scale alone is fitted.
+        """
+        pts = [(c, f) for c, f, _ in self._drift[axis]] + list(self._seen[axis])
+        self._drift[axis].clear()
+        n = len(pts)
+        mc, mf = sum(c for c, _ in pts) / n, sum(f for _, f in pts) / n
+        var = sum((c - mc) ** 2 for c, _ in pts)
+        a = sum((c - mc) * (f - mf) for c, f in pts) / var if var > 0.01 else mf / mc if mc else 1.0
+        if not 0.5 < a < 2.0:
+            log.warning("calibration %s: refit gave scale %.2f, ignored", axis, a)
+            return
+        key = "w" if axis == "x" else "h"
+        old = self.span[key]
+        if self._file.exists():  # keep the calibration this replaces
+            self._file.with_name(f"{self._file.stem}.{time.strftime('%Y%m%d-%H%M%S')}.bak.json").write_text(
+                self._file.read_text())
+        self.span[key] = round(old / a)
+        # the same mouse units, expressed as fractions of the new span
+        self._seen[axis] = deque(((c * a, f) for c, f in pts), maxlen=self._seen[axis].maxlen)
+        self._save()
+        log.warning("calibration %s: span %d -> %d (moves landed at %.2fx of the aim)", axis, old, self.span[key], a)
 
     def _fix(self, t: float, axis: str) -> float:
         """The fraction to aim at so the pointer lands on t, from the line through the observed landings."""
