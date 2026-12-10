@@ -12,6 +12,9 @@ dependencies = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27", "pillow>=10"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
+ocr = [
+    "pyobjc-framework-vision>=10 ; sys_platform == 'darwin'",
+]
 
 [project.urls]
 Homepage = "https://github.com/onehumanbeing/esp32-iphone-agent"

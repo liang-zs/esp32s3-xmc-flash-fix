@@ -60,8 +60,9 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
     def __init__(self, phone: Phone, screen: Screen, actor: LLM, planner: LLM, trace: Trace,
                  max_steps: int = 40, max_failures: int = 3, max_seconds: float = 300,
                  runs_file: Path | None = None, price: str | Callable[[float], str] = "", grid: bool = False,
-                 at_double_tap_home: bool = False):
+                 at_double_tap_home: bool = False, local_ocr: bool = False):
         self.phone, self.screen, self.actor, self.planner = phone, screen, actor, planner
+        self.local_ocr = local_ocr  # find text-named things with this Mac's OCR before asking the model (LOCAL_OCR=1)
         self.grid = grid  # draw a coordinate grid on the actor's screenshots (ACTOR_GRID=1)
         # the phone's AssistiveTouch Double-Tap action is set to Home (AT_DOUBLE_TAP_HOME=1)
         self.at_double_tap_home = at_double_tap_home
@@ -638,7 +639,8 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
             case "key": await self.phone.key(a["combo"])
             case "home": a["taps"] = await self._home()
             case "tapon":
-                spot = await self._locate(f"Where is the center of the {a['what']}?", by_text=True)
+                spot = self._ocr_target(a["what"]) or await self._locate(
+                    f"Where is the center of the {a['what']}?", by_text=True)
                 if spot is None:
                     raise NotFound(f"tapon: could not find {a['what']!r} on screen")
                 a["taps"] = [spot]

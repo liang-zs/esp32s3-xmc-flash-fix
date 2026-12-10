@@ -3,7 +3,7 @@
 import re
 import time
 
-from . import vision
+from . import ocr, vision
 from .prompts import AT_BUTTON_AT_Q, EXACT_TEXT, GRID_NOTE, IS_HOME_PROMPT, IS_HOME_Q, LOCATE_PROMPT
 
 
@@ -47,6 +47,36 @@ class LocateMixin:
         # showed Notes; the layout had likely changed since (Spotlight results load late)
         self.trace.write(frame, kind="locate", question=question, reply=reply[-120:], spot=spot)
         return spot
+
+    def _ocr(self) -> list | None:
+        """This Mac's OCR of the current frame when LOCAL_OCR is on (and Vision is here), else None. Counted under
+        ocr_s in the run's usage."""
+        if not getattr(self, "local_ocr", False) or not ocr.available() or not self.screen.frame:
+            return None
+        started = time.time()
+        lines = ocr.read(self.screen.frame)
+        self.usage["ocr_s"] = round(self.usage.get("ocr_s", 0) + time.time() - started, 2)
+        return lines
+
+    def _ocr_target(self, what: str) -> tuple[int, int] | None:
+        """tapon by OCR: the spot for `what` when its text shows exactly once (see ocr.target), else None."""
+        lines = self._ocr()
+        spot = ocr.target(lines, what) if lines else None
+        if spot:
+            self.usage["ocr_hits"] = self.usage.get("ocr_hits", 0) + 1
+            self.trace.write(self.screen.frame, kind="ocr", question=what, spot=spot)
+        return spot
+
+    def _ocr_keys(self, labels: list[str]) -> dict[str, tuple[int, int]]:
+        """press by OCR: the keys whose label shows exactly once on the keypad (the rest go to the model)."""
+        lines = self._ocr()
+        if not lines:
+            return {}
+        found = {k: p for k in labels if (p := ocr.find(lines, k, key=True))}
+        if found:
+            self.usage["ocr_hits"] = self.usage.get("ocr_hits", 0) + len(found)
+            self.trace.write(self.screen.frame, kind="ocr", question=" ".join(labels), spot=found)
+        return found
 
     async def _button_at(self, spot: tuple[int, int]) -> bool:
         """Is the AssistiveTouch button at `spot`? One yes/no question. Offline: yes 8/8 where it was (keyboard up,

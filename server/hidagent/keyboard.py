@@ -85,8 +85,11 @@ class KeyboardMixin:
         iPhone 11 Calculator, 2026-11-18: asked one key at a time the actor found 16/16 keys, but writing a
         7-tap sequence of coordinates itself it got 0/16 sequences right (1 2 8 came out as 1 2 3)."""
         distinct = list(dict.fromkeys(labels))
-        spots = await asyncio.gather(*(self._locate(f"Where is the center of the key labeled '{k}'?", by_text=True)
-                                       for k in distinct))
+        local = self._ocr_keys(distinct)  # read off this Mac's OCR where a label shows once on the keypad
+        asked = [k for k in distinct if k not in local]
+        answers = await asyncio.gather(*(self._locate(f"Where is the center of the key labeled '{k}'?", by_text=True)
+                                         for k in asked))
+        spots = [local.get(k) or dict(zip(asked, answers, strict=True))[k] for k in distinct]
         missing = [k for k, p in zip(distinct, spots, strict=True) if p is None]
         if missing:
             raise NotFound(f"press: could not find key(s) {' '.join(missing)} on screen")
