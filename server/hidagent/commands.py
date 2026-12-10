@@ -5,7 +5,7 @@ import re
 import unicodedata
 
 META = ("t", "thought", "thought_zh", "think_s", "act_s", "shot", "_shot", "changed",
-        "recovery", "step", "done", "done_through")  # not part of the action
+        "recovery", "step", "done", "done_through", "anchor", "macro")  # not part of the action
 
 # action name -> argument names; numeric arguments are 0-1000 screen coordinates
 ACTIONS = {"tap": ("x", "y"), "swipe": ("x1", "y1", "x2", "y2"), "circle": ("x", "y", "r"), "path": ("points",),

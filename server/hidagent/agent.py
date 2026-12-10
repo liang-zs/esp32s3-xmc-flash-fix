@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import vision
+from . import macro, ocr, vision
 from .apps import app_hints
 from .commands import _key, _pointer_path, circle, parse_actions, parse_plan, plan_steps
 from .debug import Trace
@@ -18,6 +18,7 @@ from .home import AT_AVOID, HomeMixin
 from .keyboard import KeyboardMixin
 from .llm import LLM, cost
 from .locate import LocateMixin
+from .macro import Macros
 from .phone import Phone
 from .prompts import (
     ACTOR_PROMPT,
@@ -60,9 +61,11 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
     def __init__(self, phone: Phone, screen: Screen, actor: LLM, planner: LLM, trace: Trace,
                  max_steps: int = 40, max_failures: int = 3, max_seconds: float = 300,
                  runs_file: Path | None = None, price: str | Callable[[float], str] = "", grid: bool = False,
-                 at_double_tap_home: bool = False, local_ocr: bool = False):
+                 at_double_tap_home: bool = False, local_ocr: bool = False, macros: Macros | None = None):
         self.phone, self.screen, self.actor, self.planner = phone, screen, actor, planner
         self.local_ocr = local_ocr  # find text-named things with this Mac's OCR before asking the model (LOCAL_OCR=1)
+        # replay earlier successful runs of the same task, checked against the screen (MACROS=1; needs OCR here)
+        self.macros = macros if macros and ocr.available() else None
         self.grid = grid  # draw a coordinate grid on the actor's screenshots (ACTOR_GRID=1)
         # the phone's AssistiveTouch Double-Tap action is set to Home (AT_DOUBLE_TAP_HOME=1)
         self.at_double_tap_home = at_double_tap_home
@@ -222,6 +225,9 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
         try:
             await self._attempt()
         finally:
+            last = self.steps[-1].get("action") if self.steps else ""
+            if self.macros and last == "done" and not any(s.get("action") in ("ask", "user") for s in self.steps):
+                self.macros.save(self.task, self.steps)
             self._summarize()
 
     def _summarize(self) -> dict:
@@ -229,7 +235,7 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
         cost per task come from these lines."""
         last = self.steps[-1] if self.steps else {}
         acts = [s for s in self.steps if s.get("action") not in ("plan", "replan (stuck)", "stalled", "hiccup", "ask",
-                                                                 "user")]
+                                                                 "user", "macro stop")]
         run = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self._started or time.time())),
                "task": self.task, "result": last.get("action", ""), "reason": str(last.get("reason", ""))[:200],
                "seconds": round(time.time() - self._started, 1) if self._started else 0,
@@ -254,6 +260,8 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
         failures, asleep = 0, 0
         deadline, steps_left = time.time() + self.max_seconds, self.max_steps
         try:
+            if self.macros:
+                await self._replay()
             await self._replan()
             while True:
                 try:
@@ -311,6 +319,29 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
         except Exception as e:  # e.g. the planner itself is unreachable
             self._record(action="error", reason=repr(e))
 
+    async def _replay(self) -> None:
+        """Run the actions of an earlier success of this task while the screen still looks as it did then.
+        Stops at the first round whose anchor does not match, or at any error; the agent then plans as usual."""
+        actions = self.macros.get(self.task)
+        if not actions:
+            return
+        for i, a in enumerate(actions):
+            if "anchor" in a:  # a new round: let the last one settle, then check the screen
+                await self.screen.settled()
+                share = macro.matches(a["anchor"], ocr.read(self.screen.frame))
+                if share < macro.ANCHOR_SHARE:
+                    self._record(action="macro stop", reason=f"round {i + 1}: screen differs ({share:.0%} of anchor)")
+                    return
+            act = {k: v for k, v in a.items() if k != "anchor"}
+            try:
+                await self._do(act)
+            except Exception as e:  # not found, board link...: the agent takes over from here
+                self._record(action="macro stop", reason=f"round {i + 1}: {str(e)[:200]}")
+                return
+            self.usage["macro_actions"] = self.usage.get("macro_actions", 0) + 1
+            self._record(self.screen.frame, **act, macro=True, **({"anchor": a["anchor"]} if "anchor" in a else {}))
+        await self.screen.settled()
+
     async def _release(self) -> None:
         """A step cut off mid-gesture may leave the button down: let go and re-home."""
         try:
@@ -329,6 +360,8 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
         if stall is not Recovery.NONE:  # ABORT ends the task; after a REPLAN look again before acting
             return stall is Recovery.ABORT
         seen = acts[0]["_shot"]
+        if self.macros and seen:  # what the screen read when this round was decided, to check a replay by
+            acts[0]["anchor"] = macro.anchor(ocr.read(seen))
         # the screen while the model was thinking: whatever moved since `seen` is animation, not our doing
         idle = self.screen.frame
 
@@ -542,7 +575,7 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
     async def _next_actions(self) -> list[dict]:
         # actions and their effect only: echoing earlier thoughts makes the model repeat them instead of looking
         hidden = ("t", "plan", "plan_zh", "think_s", "act_s", "shot", "thought", "thought_zh", "changed",
-                  "recovery", "step", "done", "done_through")
+                  "recovery", "step", "done", "done_through", "anchor")
         effect = {True: " -> screen changed", False: " -> screen did NOT change"}
         history = "\n".join(json.dumps({k: v for k, v in s.items() if k not in hidden})[:300]
                             + effect.get(s.get("changed"), "")
