@@ -1,7 +1,7 @@
 import asyncio
 import json
 
-from hidagent.phone import AIM_ROUNDS, Phone
+from hidagent.phone import AIM_ROUNDS, KEY_CHECK, KEY_CHECK_ROUNDS, Phone
 
 
 class Device:
@@ -49,6 +49,36 @@ def test_precise_tap_starts_from_the_corner(tmp_path):
     asyncio.run(p.tap(0.2, 0.2, aim=True))
     asyncio.run(p.tap(0.5, 0.6, aim=True))
     assert p.device.sent.count("home") == 2
+
+
+
+def test_key_check_fixes_a_key_a_row_off_without_rehoming_or_learning(tmp_path):
+    # iPhone 11, 2026-12-10: span height 939 -> ~1188, so the relative move to the next calculator key landed a row
+    # off (calculator 1/5). A checked tap looks once and fixes that, from where the pointer is.
+    p = phone(tmp_path, [(0.5, 0.6), (0.5, 0.79), (0.5, 0.701)])
+    asyncio.run(p.tap(0.5, 0.6, aim=True))
+    sent = len(p.device.sent)
+    asyncio.run(p.tap(0.5, 0.7, check=KEY_CHECK))
+    later = p.device.sent[sent:]
+    assert "home" not in later and later[-1] == "click"
+    assert len([s for s in later if s.startswith("move")]) == 2  # the relative move and one fix
+    assert len(p._seen["y"]) == 1  # only the aimed tap is learned
+
+
+def test_key_check_leaves_a_close_enough_key_alone(tmp_path):
+    p = phone(tmp_path, [(0.5, 0.6), (0.51, 0.715)])  # 0.015 off: inside a quarter key
+    asyncio.run(p.tap(0.5, 0.6, aim=True))
+    sent = len(p.device.sent)
+    asyncio.run(p.tap(0.5, 0.7, check=KEY_CHECK))
+    assert [s for s in p.device.sent[sent:] if s.startswith("move")] == ["move 0 94"] and p.device.sent[-1] == "click"
+
+
+def test_key_check_gives_up_after_its_rounds(tmp_path):
+    p = phone(tmp_path, [(0.5, 0.6)] + [(0.5, 0.79)] * 10)
+    asyncio.run(p.tap(0.5, 0.6, aim=True))
+    sent = len(p.device.sent)
+    asyncio.run(p.tap(0.5, 0.7, check=KEY_CHECK))
+    assert len([s for s in p.device.sent[sent:] if s.startswith("move")]) == 1 + KEY_CHECK_ROUNDS
 
 
 def test_pinyin_switches_keyboard_and_back(tmp_path, monkeypatch):

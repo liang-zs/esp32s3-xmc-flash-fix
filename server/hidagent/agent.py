@@ -658,8 +658,9 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
                 a["taps"] = await self._locate_keys(a["keys"].split())
                 a["registered"], a["retapped"] = [], []
                 for i, (label, (x, y)) in enumerate(zip(a["keys"].split(), a["taps"], strict=True)):
-                    # aim at the first key only: keypad keys are big, and the aimed first tap puts the pointer
-                    # where the next short moves start from (each aim costs ~1.3 s; 128 x 37 = was 42 s of pressing)
+                    # aim at the first key only: the aimed first tap puts the pointer where the next short moves
+                    # start from (each aim costs ~1.3 s; 128 x 37 = was 42 s of pressing). The later keys are still
+                    # looked at once before the click and fixed if a quarter key off (KEY_CHECK, see _press_key).
                     hit = await self._press_key(label, x, y, aim=i == 0)
                     # iPhone 11, 2026-11-18: the first key of a sequence was lost 3 times in one run (128 came
                     # out as 28; not reproduced in 10 later sequences). A digit always changes the display, so one

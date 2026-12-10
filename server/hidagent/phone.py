@@ -30,6 +30,11 @@ AIM_TOLERANCE = 0.008   # screen fraction; a bigger miss is corrected before pre
 AIM_ROUNDS = 3          # find-and-correct rounds before pressing anyway (each correction is a move that can miss too)
 SPOT_WAIT = 0.55        # seconds after a wiggle before its frame is used (AirPlay shows it ~0.2-0.35 s later)
 MAX_MISS = 0.06         # bigger misses are still corrected, but not learned from (they may be misreadings)
+# press: keys after the first are reached by a relative move, which a wrong span throws off (iPhone 11, 2026-12-10:
+# span height 939 -> ~1188, calculator 1/5, keys hit a row off). So each is looked at once before the click and
+# fixed when off by more than this (a quarter of a calculator key); no rehoming, nothing learned from it.
+KEY_CHECK = 0.025
+KEY_CHECK_ROUNDS = 2
 DRIFT_CONFIRM = 3       # big misses on one axis, all the same way and each confirmed by the next round, refit the span
 
 
@@ -108,15 +113,20 @@ class Phone:
         """Calibration plus the observed landings, so the correction survives a restart."""
         self._file.write_text(json.dumps({**self.span, "seen": {k: list(v) for k, v in self._seen.items()}}))
 
-    async def point(self, x: float, y: float, aim: bool = False) -> None:
+    async def point(self, x: float, y: float, aim: bool = False, check: float | None = None) -> None:
+        """aim: from the corner, then find the pointer and fix it to AIM_TOLERANCE (and learn from the landing).
+        check: straight from where the pointer is, then look once and fix it only if off by more than `check`."""
         if not self.calibrated:
             raise RuntimeError("pointer not calibrated")
         aim = aim and self.screen is not None
+        check = check if self.screen is not None and not aim else None
         if aim:  # start from the corner: iOS pointer motion depends on the path (acceleration), so a precise
             self._moves = REHOME_EVERY  # move is only repeatable, and its error learnable, from a known start
-        await self._move_to(self._dx(x), self._dy(y))
+        await self._move_to(self._dx(x), self._dy(y), rehome=check is None)
         if aim:
             await self._aim(x, y)
+        elif check is not None:
+            await self._aim(x, y, tolerance=check, rounds=KEY_CHECK_ROUNDS, learn=False)
 
     async def locate(self, x: float, y: float, fix: bool = True, aim: bool = False) -> tuple[float, float] | None:
         """Debug: move to (x, y) without clicking and return where the pointer really is.
@@ -162,13 +172,14 @@ class Phone:
                 return found
         return vision.pointer(back, after, (0.5, 0.5), shift, reach=(0.5, 0.5))
 
-    async def _aim(self, x: float, y: float) -> None:
+    async def _aim(self, x: float, y: float, tolerance: float = AIM_TOLERANCE, rounds: int = AIM_ROUNDS,
+                   learn: bool = True) -> None:
         """Closed loop: find the real pointer on screen and fix a miss until it is on target (AIM_ROUNDS at most).
 
         The first landing, straight from the corner, is learned so later moves start closer.
         """
         nudge = NUDGE if x < 0.9 else -NUDGE  # stay clear of the screen edge
-        for round_ in range(AIM_ROUNDS):
+        for round_ in range(rounds):
             found = await self._spot(nudge, nudge / self.span["w"], (x, y))  # near the target first, then anywhere
             if not found:
                 log.warning("aim (%.3f, %.3f) round %d: pointer not found", x, y, round_ + 1)
@@ -176,18 +187,18 @@ class Phone:
             fx, fy = found
             log.info("aim (%.3f, %.3f) round %d: pointer at (%.3f, %.3f), error (%+.3f, %+.3f)",
                      x, y, round_ + 1, fx, fy, fx - x, fy - y)
-            if round_ == 0:
+            if learn and round_ == 0:
                 first = {"x": (self._fix(x, "x"), fx, x), "y": (self._fix(y, "y"), fy, y)}
                 if max(abs(fx - x), abs(fy - y)) <= MAX_MISS:  # learn normal drift, not a misreading
                     self._seen["x"].append(first["x"][:2])
                     self._seen["y"].append(first["y"][:2])
                     self._save()
-            elif round_ == 1 and max(abs(fx - x), abs(fy - y)) <= MAX_MISS:
+            elif learn and round_ == 1 and max(abs(fx - x), abs(fy - y)) <= MAX_MISS:
                 # the correction worked, so the big first miss was a real landing, not a misreading
                 for axis, (commanded, landed, target) in first.items():
                     if abs(landed - target) > MAX_MISS:
                         self._note_drift(axis, commanded, landed, target)
-            if abs(fx - x) <= AIM_TOLERANCE and abs(fy - y) <= AIM_TOLERANCE:
+            if abs(fx - x) <= tolerance and abs(fy - y) <= tolerance:
                 return
             dx, dy = round((x - fx) * self.span["w"]), round((y - fy) * self.span["h"])
             await self.device.send(f"move {dx} {dy}")
@@ -259,9 +270,9 @@ class Phone:
         await self.device.send("home")
         self._pos, self._moves = (0, 0), 0
 
-    async def tap(self, x: float, y: float, aim: bool = False) -> None:
-        """aim=True finds the pointer on screen first (slower); worth it when a tap just missed."""
-        await self.point(x, y, aim)
+    async def tap(self, x: float, y: float, aim: bool = False, check: float | None = None) -> None:
+        """aim=True finds the pointer on screen first (slower); worth it when a tap just missed. check: see point."""
+        await self.point(x, y, aim, check)
         await self.device.send("click")
         await asyncio.sleep(TAP_GAP)
 

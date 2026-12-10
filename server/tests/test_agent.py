@@ -3,6 +3,7 @@ import math
 import pytest
 
 from hidagent.commands import circle, parse_actions, parse_command, parse_plan
+from hidagent.phone import KEY_CHECK
 
 
 def test_parse_single_action():
@@ -218,9 +219,9 @@ def test_press_locates_each_distinct_key_once_and_taps_in_order():
     class Phone:
         def __init__(self):
             self.taps = []
-        async def tap(self, x, y, aim=False):
+        async def tap(self, x, y, aim=False, check=None):
             self.taps.append((round(x * 1000), round(y * 1000)))
-            self.aims.append(aim)
+            self.aims.append(aim or check)
 
     actor, phone = Actor(), Phone()
     phone.aims = []
@@ -230,7 +231,7 @@ def test_press_locates_each_distinct_key_once_and_taps_in_order():
     assert sorted(actor.asked) == sorted(set("1 2 8 × =".split()))  # "2" asked once
     assert phone.taps == [where[k] for k in "1 2 8 × 2 =".split()] == act["taps"]
     assert act["registered"] == [True] * 6
-    assert phone.aims == [True, False, False, False, False, False]  # only the first key is aimed
+    assert phone.aims == [True] + [KEY_CHECK] * 5  # the first key is aimed, the rest checked once
 
 
 def test_press_taps_a_digit_again_when_the_screen_did_not_change_but_never_an_operator():

@@ -7,6 +7,7 @@ import time
 from . import vision
 from .errors import NotFound
 from .locate import last_line
+from .phone import KEY_CHECK
 from .prompts import KEYBOARD_Q, ONE_WORD_PROMPT
 
 log = logging.getLogger(__name__)
@@ -19,9 +20,13 @@ class KeyboardMixin:
     """Part of Agent (see agent.py): uses its phone, screen, actor, usage, trace and grid."""
 
     async def _press_key(self, label: str, x: int, y: int, aim: bool = True) -> bool:
-        """Tap one keypad key; True when the screen changed (a digit shows up on the display)."""
+        """Tap one keypad key; True when the screen changed (a digit shows up on the display). A key that is not
+        aimed at is still looked at once before the click (KEY_CHECK): a relative move can land a row off."""
         before, started = self.screen.frame, time.time()
-        await self.phone.tap(x / 1000, y / 1000, aim=aim)
+        if aim:
+            await self.phone.tap(x / 1000, y / 1000, aim=True)
+        else:
+            await self.phone.tap(x / 1000, y / 1000, check=KEY_CHECK)
         await self.screen.settled(quiet=0.15, least=0.3, most=1.0)
         hit = vision.changed(before, self.screen.frame)
         log.info("[PRESS] %s at (%d, %d): %s in %.2f s", label, x, y, "screen changed" if hit else "NO CHANGE",
