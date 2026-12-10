@@ -1,0 +1,2 @@
+{"time": "2026-12-10 22:06:18", "id": "settings-general", "run": 1, "ok": true, "seconds": 10.8, "err": "", "tap_to_change_s": 1.01, "actions": 3}
+{"time": "2026-12-10 22:06:29", "id": "calculator", "run": 1, "ok": true, "seconds": 9.2, "err": "", "input_s": 1.59, "actions": 9, "seen": "(screen text removed: personal phone)"}

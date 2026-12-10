@@ -1,0 +1,25 @@
+{"time": "2026-12-10 22:06:49", "id": "settings-general", "run": 1, "ok": false, "seconds": 13.8, "err": "Abort: Settings did not show 'Wi-Fi'"}
+{"time": "2026-12-10 22:07:04", "id": "settings-general", "run": 2, "ok": false, "seconds": 12.5, "err": "Abort: Settings did not show 'Wi-Fi'"}
+{"time": "2026-12-10 22:07:18", "id": "settings-general", "run": 3, "ok": false, "seconds": 12.4, "err": "Abort: Settings did not show 'Wi-Fi'"}
+{"time": "2026-12-10 22:07:33", "id": "settings-general", "run": 4, "ok": false, "seconds": 12.7, "err": "Abort: Settings did not show 'Wi-Fi'"}
+{"time": "2026-12-10 22:07:51", "id": "settings-general", "run": 5, "ok": false, "seconds": 15.7, "err": "Abort: Settings did not show 'Wi-Fi'"}
+{"time": "2026-12-10 22:08:02", "id": "calculator", "run": 1, "ok": true, "seconds": 9.7, "err": "", "input_s": 1.55, "actions": 9, "seen": "(screen text removed: personal phone)"}
+{"time": "2026-12-10 22:08:13", "id": "calculator", "run": 2, "ok": true, "seconds": 9.1, "err": "", "input_s": 1.54, "actions": 9, "seen": "(screen text removed: personal phone)"}
+{"time": "2026-12-10 22:08:24", "id": "calculator", "run": 3, "ok": true, "seconds": 9.1, "err": "", "input_s": 1.54, "actions": 9, "seen": "(screen text removed: personal phone)"}
+{"time": "2026-12-10 22:08:36", "id": "calculator", "run": 4, "ok": true, "seconds": 9.2, "err": "", "input_s": 1.53, "actions": 9, "seen": "(screen text removed: personal phone)"}
+{"time": "2026-12-10 22:08:49", "id": "calculator", "run": 5, "ok": false, "seconds": 11.2, "err": "Abort: no Open result for Calculator"}
+{"time": "2026-12-10 22:09:03", "id": "mercari-open", "run": 1, "ok": true, "seconds": 12.1, "err": "", "actions": 1, "seen": "(screen text removed: personal phone)"}
+{"time": "2026-12-10 22:09:17", "id": "mercari-open", "run": 2, "ok": true, "seconds": 12.1, "err": "", "actions": 1, "seen": "(screen text removed: personal phone)"}
+{"time": "2026-12-10 22:09:32", "id": "mercari-open", "run": 3, "ok": true, "seconds": 13.4, "err": "", "actions": 1, "seen": "(screen text removed: personal phone)"}
+{"time": "2026-12-10 22:09:46", "id": "mercari-open", "run": 4, "ok": true, "seconds": 12.0, "err": "", "actions": 1, "seen": "(screen text removed: personal phone)"}
+{"time": "2026-12-10 22:10:00", "id": "mercari-open", "run": 5, "ok": true, "seconds": 12.0, "err": "", "actions": 1, "seen": "(screen text removed: personal phone)"}
+{"time": "2026-12-10 22:10:31", "id": "settings-general", "run": 1, "ok": false, "seconds": 11.5, "err": "Abort: no Open result for Settings"}
+{"time": "2026-12-10 22:10:49", "id": "settings-general", "run": 2, "ok": false, "seconds": 16.1, "err": "Abort: Settings first page not reached"}
+{"time": "2026-12-10 22:11:07", "id": "settings-general", "run": 3, "ok": false, "seconds": 16.0, "err": "Abort: Settings first page not reached"}
+{"time": "2026-12-10 22:11:25", "id": "settings-general", "run": 4, "ok": false, "seconds": 16.0, "err": "Abort: Settings first page not reached"}
+{"time": "2026-12-10 22:11:43", "id": "settings-general", "run": 5, "ok": false, "seconds": 16.0, "err": "Abort: Settings first page not reached"}
+{"time": "2026-12-10 22:12:16", "id": "settings-general", "run": 1, "ok": true, "seconds": 12.4, "err": "", "tap_to_change_s": 1.03, "actions": 3}
+{"time": "2026-12-10 22:12:28", "id": "settings-general", "run": 2, "ok": true, "seconds": 9.6, "err": "", "tap_to_change_s": 1.02, "actions": 3}
+{"time": "2026-12-10 22:12:40", "id": "settings-general", "run": 3, "ok": true, "seconds": 10.2, "err": "", "tap_to_change_s": 1.04, "actions": 3}
+{"time": "2026-12-10 22:12:52", "id": "settings-general", "run": 4, "ok": true, "seconds": 9.7, "err": "", "tap_to_change_s": 1.0, "actions": 3}
+{"time": "2026-12-10 22:13:04", "id": "settings-general", "run": 5, "ok": true, "seconds": 9.6, "err": "", "tap_to_change_s": 1.02, "actions": 3}

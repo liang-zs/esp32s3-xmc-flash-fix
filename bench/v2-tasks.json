@@ -1,0 +1,5 @@
+[
+  {"id": "bench-settings-general", "task": "打开设置，进入通用", "note": "phone-harness comparison: settings-general"},
+  {"id": "bench-calculator", "task": "打开计算器，计算 128 乘以 37，告诉我结果", "expect": ["4736", "4,736"], "min_actions": 5, "note": "phone-harness comparison: calculator"},
+  {"id": "bench-mercari-open", "task": "打开メルカリ（mercari）App。打开后不要点击 App 里的任何东西，看到 App 的画面（包括它的更新提示）就算完成", "note": "phone-harness comparison: mercari-open; open only, no taps inside (marketplace with payments)"}
+]
