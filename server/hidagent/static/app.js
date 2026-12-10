@@ -245,6 +245,16 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("zoom
 
 // ---- polling -------------------------------------------------------------------------
 
+// The board was linked before and dropped: how long, and what to do. The firmware restarts itself after
+// 3 min without a link and rejoins within ~20 s, so past 5 min a hand is needed (RST, or its power).
+const LOST_RST_S = 300;
+function boardHint(s) {
+  const ago = s.device ? null : s.board?.lost_ago;
+  if (ago == null) return t("s1d");
+  if (ago < 60) return t("lostNow");
+  return t(ago >= LOST_RST_S ? "lostRst" : "lostMin").replace("{m}", Math.floor(ago / 60));
+}
+
 let shown = "";
 async function poll() {
   try {
@@ -252,6 +262,7 @@ async function poll() {
     let ready = true;
     $("setup").querySelectorAll("li").forEach((li) => { const ok = s[li.dataset.key]; li.classList.toggle("done", ok); ready &&= ok; });
     $("setup").classList.toggle("all-done", ready);
+    $("setup").querySelector('[data-key="device"] span').textContent = boardHint(s);
 
     const a = s.agent, steps = a.steps;
     $("run").disabled = a.running || !ready;
