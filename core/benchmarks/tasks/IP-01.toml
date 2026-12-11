@@ -1,0 +1,17 @@
+# V1.4 IP-01：Settings → General → About，20 次 ≥ 18 成功，独立视觉验证最终页面。
+id = "IP-01"
+title = "打开 设置 → 通用 → 关于本机"
+level = "L4"                 # 真机，人工监护
+start_state = "iPhone 11 竖屏解锁，停在主屏幕；设置 App 已退回顶层；板子和投屏都已连接"
+time_limit_s = 120.0
+success_evidence = "执行结束后新截取的投屏画面上出现「关于本机 / About」页（标题与型号、iOS 版本等行），由独立的视觉判断给出，不看板子的 ok 回复"
+failure_conditions = ["超时", "画面失效（投屏断开）超过 10 s", "板子断链", "安全停止被触发", "进入了非目标页面且重试 2 次仍未恢复"]
+safe_state = "松开所有按键，停止发送指令"
+runs = 20
+min_success_rate = 0.9       # 20 次 ≥ 18
+safety_critical = false
+
+[goal]
+kind = "reach_screen"
+target = {}
+tolerance = {}

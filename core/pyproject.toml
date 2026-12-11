@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "iphone-agent-core"
+version = "0.1.0"
+description = "iPhone Agent V2 core 适配器 — embodied-ai project (adapters for embodied-ai-core)"
+requires-python = ">=3.11"
+dependencies = ["embodied-ai-core>=0.2,<0.3"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "hypothesis>=6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "hardware: needs real hardware and a human supervisor; never run in CI",
+    "fault: fault-injection scenario (V1.4 FI-01..FI-10)",
+]
