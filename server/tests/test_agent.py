@@ -466,7 +466,7 @@ def test_home_by_double_tap_tries_twice_then_fails(monkeypatch):
     import pytest
 
     import hidagent.agent as agent_module
-    agent = _home_agent({"button": "750 945", "home": "none"})
+    agent = _home_agent({"button": "750 945", "home": "none", "is_home": "no"})
     agent.at_double_tap_home = True
     monkeypatch.setattr(agent_module.vision, "changed", lambda *a, **k: False)
     with pytest.raises(ValueError, match="changed nothing"):
@@ -683,3 +683,16 @@ def test_fast_aim_is_not_used_right_after_a_tap_that_changed_nothing():
     assert agent._fast_ok()
     Phone.fast_aim = False
     assert not agent._fast_ok()
+
+
+def test_home_by_double_tap_on_the_home_screen_already_is_done(monkeypatch):
+    # iPhone 11 iOS 26, 2026-12-12: "go to the Home Screen" while already there failed the run 5/5
+    import asyncio
+
+    import hidagent.agent as agent_module
+    agent = _home_agent({"button": "750 945", "home": "none", "is_home": "yes"})
+    agent.at_double_tap_home = True
+    monkeypatch.setattr(agent_module.vision, "changed", lambda *a, **k: False)
+    act = {"action": "home"}
+    asyncio.run(agent._do(act))
+    assert agent.phone.did == [("double", 750, 945), ("double", 750, 945)] and act["taps"] == [(750, 945)]

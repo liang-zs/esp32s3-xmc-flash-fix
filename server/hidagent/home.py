@@ -129,6 +129,7 @@ class HomeMixin:
         """The phone's AssistiveTouch Double-Tap action is Home: double-tap the button in place (one located spot,
         no menu). Taken as a single tap, it opens the menu (Single-Tap stays Open Menu): then tap Home there."""
         spot = (button[0] / 1000, button[1] / 1000)
+        homes = []  # per attempt that changed nothing: was the frame the Home Screen
         for attempt in range(2):
             before = self.screen.frame
             # aim the first time only: nothing moves the pointer off the button in between, and each aim costs
@@ -149,6 +150,13 @@ class HomeMixin:
                 self._remember_at_button(button)
                 return [button]
             log.warning("[HOME] double tap %d at %s changed nothing", attempt + 1, button)
+            homes.append(home)
+        # iPhone 11 iOS 26, 2026-12-12: the planner starts with "go to the Home Screen" while the phone is already
+        # there; a double tap then changes nothing and the run failed 5/5 on "3 errors in a row". Seen as the Home
+        # Screen after both taps: it is already home.
+        if all(homes):
+            log.info("[HOME] already on the Home Screen (two double taps changed nothing, both frames are Home)")
+            return [button]
         raise ValueError("home: double-tapping AssistiveTouch changed nothing")
 
     async def _tap_until_changed(self, spot: tuple[int, int], tries: int = 2) -> bool:
