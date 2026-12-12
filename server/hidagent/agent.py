@@ -61,8 +61,11 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
     def __init__(self, phone: Phone, screen: Screen, actor: LLM, planner: LLM, trace: Trace,
                  max_steps: int = 40, max_failures: int = 3, max_seconds: float = 300,
                  runs_file: Path | None = None, price: str | Callable[[float], str] = "", grid: bool = False,
-                 at_double_tap_home: bool = False, local_ocr: bool = False, macros: Macros | None = None):
+                 at_double_tap_home: bool = False, local_ocr: bool = False, macros: Macros | None = None,
+                 key_open: bool = False):
         self.phone, self.screen, self.actor, self.planner = phone, screen, actor, planner
+        # keypad keys after the first are clicked without looking first (KEY_OPEN=1; needs X_PURE_GAIN to land)
+        self.key_open = key_open
         self.local_ocr = local_ocr  # find text-named things with this Mac's OCR before asking the model (LOCAL_OCR=1)
         # replay earlier successful runs of the same task, checked against the screen (MACROS=1; needs OCR here)
         self.macros = macros if macros and ocr.available() else None
@@ -657,7 +660,10 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
             case "press":
                 a["taps"] = await self._locate_keys(a["keys"].split())
                 a["registered"], a["retapped"] = [], []
+                opened, open_from = False, None  # the frame before the first key clicked without a look (KEY_OPEN=1)
                 for i, (label, (x, y)) in enumerate(zip(a["keys"].split(), a["taps"], strict=True)):
+                    if not opened and i > 0 and self.key_open:
+                        opened, open_from = True, self.screen.frame
                     # aim at the first key only: the aimed first tap puts the pointer where the next short moves
                     # start from (each aim costs ~1.3 s; 128 x 37 = was 42 s of pressing). The later keys are still
                     # looked at once before the click and fixed if a quarter key off (KEY_CHECK, see _press_key).
@@ -665,11 +671,16 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
                     # iPhone 11, 2026-11-18: the first key of a sequence was lost 3 times in one run (128 came
                     # out as 28; not reproduced in 10 later sequences). A digit always changes the display, so one
                     # more tap is safe; operators and C/AC are never repeated (twice can change the meaning).
-                    if not hit and re.fullmatch(r"[0-9.]", label):
+                    if hit is False and re.fullmatch(r"[0-9.]", label):
                         log.warning("[PRESS] %s did not register; tapping it again", label)
                         a["retapped"].append(label)
                         hit = await self._press_key(label, x, y, aim=True)
                     a["registered"].append(hit)
+                if opened:  # one look for the keys clicked without one: did the display move at all
+                    await self.screen.settled(quiet=0.15, least=0.3, most=1.0)
+                    a["open_changed"] = vision.changed(open_from, self.screen.frame)
+                    if not a["open_changed"]:
+                        log.warning("[PRESS] the screen did not change over the keys pressed without looking")
             case "key": await self.phone.key(a["combo"])
             case "home": a["taps"] = await self._home()
             case "tapon":

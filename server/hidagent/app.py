@@ -36,7 +36,8 @@ agent = Agent(phone, screen, LLM.from_env("ACTOR"), LLM.from_env("PLANNER"),
               grid=os.environ.get("ACTOR_GRID") == "1",
               at_double_tap_home=os.environ.get("AT_DOUBLE_TAP_HOME") == "1",
               local_ocr=os.environ.get("LOCAL_OCR") == "1",
-              macros=Macros(DATA_DIR / "macros.json") if os.environ.get("MACROS") == "1" else None)
+              macros=Macros(DATA_DIR / "macros.json") if os.environ.get("MACROS") == "1" else None,
+              key_open=os.environ.get("KEY_OPEN") == "1")
 
 
 @asynccontextmanager

@@ -234,6 +234,47 @@ def test_press_locates_each_distinct_key_once_and_taps_in_order():
     assert phone.aims == [True] + [KEY_CHECK] * 5  # the first key is aimed, the rest checked once
 
 
+def test_key_open_clicks_later_keys_without_looking_first():
+    import asyncio
+    import re
+
+    from hidagent.agent import Agent
+    from hidagent.debug import Trace
+    where = {"1": (140, 756), "2": (380, 756), "8": (380, 537), "×": (854, 537), "=": (854, 866)}
+
+    class Screen:
+        live, frame, aspect = True, None, 0.46  # no frame: vision.changed counts every tap as a change
+        async def settled(self, **kw):
+            pass
+
+    class Actor:
+        model, fast_extra, last_usage = "fake", {"thinking": {"type": "disabled"}}, {}
+        def __init__(self):
+            self.asked = []
+        async def chat(self, system, text, image=None, max_tokens=600, temperature=0, fast=False):
+            label = re.search(r"labeled '(.+?)'", text).group(1)
+            self.asked.append(label)
+            return "{} {}".format(*where[label])
+
+    class Phone:
+        def __init__(self):
+            self.taps = []
+        async def tap(self, x, y, aim=False, check=None):
+            self.taps.append((round(x * 1000), round(y * 1000)))
+            self.aims.append(aim or check)
+
+    actor, phone = Actor(), Phone()
+    phone.aims = []
+    agent = Agent(phone=phone, screen=Screen(), actor=actor, planner=actor, trace=Trace(None), key_open=True)
+    act = {"action": "press", "keys": "1 2 8 × 2 ="}
+    asyncio.run(agent._do(act))
+    assert sorted(actor.asked) == sorted(set("1 2 8 × =".split()))  # "2" asked once
+    assert phone.taps == [where[k] for k in "1 2 8 × 2 =".split()] == act["taps"]
+    assert act["registered"] == [True] + [None] * 5  # later keys: unknown, not counted as hits
+    assert act["open_changed"] is True  # one look after the sequence
+    assert phone.aims == [True] + [None] * 5  # KEY_OPEN=1: the first key is aimed, the rest neither aimed nor checked
+
+
 def test_press_taps_a_digit_again_when_the_screen_did_not_change_but_never_an_operator():
     import asyncio
 
