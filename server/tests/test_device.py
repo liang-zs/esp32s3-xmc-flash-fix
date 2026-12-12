@@ -381,3 +381,73 @@ def test_a_port_held_by_another_program_is_not_opened():
         os.close(slave)
 
     asyncio.run(scenario())
+
+
+def fake_board(device, answers):
+    """A TCP board that records every line and answers by command name (default ok)."""
+    async def start():
+        server = await device.serve("127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        seen = []
+
+        async def board():
+            while line := await reader.readline():
+                text = line.decode().strip()
+                seen.append(text)
+                reply = answers(text) if callable(answers) else answers.get(text.split(" ", 1)[0], "ok")
+                writer.write(reply.encode() + b"\n")
+                await writer.drain()
+
+        task = asyncio.create_task(board())
+        assert await device.wait_connected(2)
+        return server, writer, task, seen
+    return start()
+
+
+def test_pace_and_version_are_set_once_per_link_before_the_first_gesture():
+    async def scenario():
+        device = Device(pace="10  8 1")
+        server, writer, task, seen = await fake_board(device, {"version": "version 0.3.0+3099e01"})
+        await device.send("ping")  # keep-alive pings do not set anything up
+        assert seen == ["ping"] and not device.line_moves
+        await device.send("move 5 5")
+        await device.send("click")
+        assert seen == ["ping", "version", "pace 10 8 1", "move 5 5", "click"]
+        assert device.fw_version == "0.3.0+3099e01" and device.line_moves
+        assert device.info()["fw_version"] == "0.3.0+3099e01" and device.info()["pace"] == "10 8 1"
+        device.links += 1  # e.g. the board restarted (a fresh hello): it boots with the old pacing
+        assert not device.line_moves
+        await device.send("move 1 0")
+        assert seen[-3:] == ["version", "pace 10 8 1", "move 1 0"] and device.line_moves
+        task.cancel()
+        writer.close()
+        server.close()
+    asyncio.run(scenario())
+
+
+def test_old_firmware_without_pace_is_refused_not_driven():
+    async def scenario():
+        device = Device(pace="10 8 1")
+        server, writer, task, seen = await fake_board(
+            device, lambda t: "ok" if t.split(" ", 1)[0] in ("move", "ping") else "err unknown command")
+        with pytest.raises(DeviceError, match="refused 'pace 10 8 1'"):
+            await device.send("move 5 5")
+        assert "move 5 5" not in seen and device.fw_version == "unknown" and not device.line_moves
+        task.cancel()
+        writer.close()
+        server.close()
+    asyncio.run(scenario())
+
+
+def test_without_board_pace_old_firmware_still_works_and_reports_unknown():
+    async def scenario():
+        device = Device()
+        server, writer, task, seen = await fake_board(
+            device, lambda t: "err unknown command" if t == "version" else "ok")
+        await device.send("move 5 5")
+        assert seen == ["version", "move 5 5"] and device.fw_version == "unknown" and not device.line_moves
+        task.cancel()
+        writer.close()
+        server.close()
+    asyncio.run(scenario())

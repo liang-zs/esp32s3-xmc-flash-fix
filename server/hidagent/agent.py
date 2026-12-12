@@ -76,6 +76,7 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
         self.max_steps, self.max_failures = max_steps, max_failures
         self.max_seconds = max_seconds  # whole-task time limit: a hung step or a slow loop can't run forever
         self.runs_file, self.price = runs_file, price  # one summary line per run; LLM_PRICE for the cost
+        self.run_tags: dict = {}  # added to every runs.jsonl line (app.py: git commit, speed switches)
         self.usage: dict = {}  # this run: LLM calls, seconds and tokens
         self._started = 0.0
         self.task, self.plan, self.steps = "", "", []
@@ -246,7 +247,9 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
                "hiccups": sum(s.get("action") == "hiccup" for s in self.steps),
                "helps": sum(s.get("action") == "ask" for s in self.steps),
                "models": {"actor": self.actor.model, "planner": self.planner.model},
-               **self.usage}
+               # V1.4 / V1.4.2 traceability: host code, board firmware, and the switches the run used
+               "fw_version": getattr(getattr(self.phone, "device", None), "fw_version", ""),
+               **self.run_tags, **self.usage}
         price = self.price(self._started or time.time()) if callable(self.price) else self.price
         run["cost"] = cost(self.usage, price)
         self.usage["cost"] = run["cost"]

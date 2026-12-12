@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -24,10 +25,14 @@ DATA_DIR = Path(os.environ.get("HIDAGENT_DATA", Path.home() / ".hidagent"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DEBUG = os.environ.get("HIDAGENT_DEBUG") == "1"
 
-device = Device(key=os.environ.get("LINK_KEY", ""))
+# BOARD_PACE "<step> <ms> <line>" (hid_bridge pace-line firmware): set on every link; unset = board default pacing
+BOARD_PACE = " ".join(os.environ.get("BOARD_PACE", "").split())
+device = Device(key=os.environ.get("LINK_KEY", ""), pace=BOARD_PACE)
 screen = Screen(os.environ.get("AIRPLAY_NAME", "iPhone Agent"))
 # x travel in straight reports lands short (see phone.py); iPhone 11 iOS 26: 0.77. Unset: no compensation
-phone = Phone(device, DATA_DIR / "calibration.json", screen, pure_gain=float(os.environ.get("X_PURE_GAIN") or 1.0))
+# each pacing moves the pointer differently, so each has its own calibration (the old file = board default pacing)
+CALIBRATION = DATA_DIR / (f"calibration.pace-{BOARD_PACE.replace(' ', '-')}.json" if BOARD_PACE else "calibration.json")
+phone = Phone(device, CALIBRATION, screen, pure_gain=float(os.environ.get("X_PURE_GAIN") or 1.0))
 agent = Agent(phone, screen, LLM.from_env("ACTOR"), LLM.from_env("PLANNER"),
               Trace(DATA_DIR / "traces" if DEBUG else None),
               runs_file=DATA_DIR / "runs.jsonl",
@@ -38,6 +43,11 @@ agent = Agent(phone, screen, LLM.from_env("ACTOR"), LLM.from_env("PLANNER"),
               local_ocr=os.environ.get("LOCAL_OCR") == "1",
               macros=Macros(DATA_DIR / "macros.json") if os.environ.get("MACROS") == "1" else None,
               key_open=os.environ.get("KEY_OPEN") == "1")
+agent.run_tags = {
+    "git_commit": subprocess.run(["git", "describe", "--always", "--dirty"], capture_output=True, text=True,
+                                 cwd=Path(__file__).parent).stdout.strip(),
+    "switches": {k: os.environ[k] for k in ("BOARD_PACE", "X_PURE_GAIN", "KEY_OPEN", "FAST_AIM", "LOCAL_OCR",
+                                            "MACROS") if os.environ.get(k)}}
 
 
 @asynccontextmanager

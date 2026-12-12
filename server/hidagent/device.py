@@ -123,8 +123,13 @@ def serial_candidates(spec: str) -> list[str]:
 class Device:
     """Accepts one board connection and sends it commands, one at a time."""
 
-    def __init__(self, key: str = ""):
+    def __init__(self, key: str = "", pace: str = ""):
         self.key = key  # LINK_KEY: shared with the firmware, answers the board's hello nonce
+        # BOARD_PACE "<step> <ms> <line 0|1>": sent on every new link and after every board restart (the board
+        # boots with the old pacing), before the first gesture; "" = leave the board's pacing alone
+        self.pace = " ".join(pace.split())
+        self.fw_version = ""   # the board's "version" answer on this link; "" = not asked yet
+        self._setup_link = -1  # self.links when version/pace were last sent
         self._reader = self._writer = None
         self._lock = asyncio.Lock()
         self._last = self._beat = 0.0
@@ -279,7 +284,7 @@ class Device:
             if not line:
                 raise ConnectionResetError("board closed the link")
             text = line.decode(errors="replace").strip()
-            if text == "ok" or text.startswith("err"):
+            if text == "ok" or text.startswith("err") or text.startswith("version "):
                 return text
             if text.startswith("hello "):
                 self.hello, self.since = text, time.time()
@@ -294,6 +299,7 @@ class Device:
         """Link details for the status page; times are seconds ago (None = never)."""
         ago = lambda t: round(time.time() - t, 1) if t else None  # noqa: E731
         return {"connected": self.connected, "links": self.links, "peer": self.peer, "hello": self.hello,
+                "fw_version": self.fw_version, "pace": self.pace,
                 "link": ("serial" if self.serial else "wifi") if self.connected else None,
                 "connected_for": ago(self.since) if self.connected else None,
                 "lost_ago": ago(self.lost_at), "lost_reason": self.lost_reason}
@@ -321,7 +327,35 @@ class Device:
             return 8  # an idle check: tolerate a Wi-Fi hiccup rather than drop a healthy board
         return 5
 
+    @property
+    def line_moves(self) -> bool:
+        """The board paces moves on a straight line (BOARD_PACE line 1, applied on this link)."""
+        return self.pace.endswith(" 1") and self._setup_link == self.links
+
+    async def _setup(self) -> None:
+        """Once per link (a board restart counts): ask the firmware version (V1.4.2), then set BOARD_PACE.
+        A board that cannot pace is refused rather than driven with a calibration made for another pacing."""
+        links = self.links
+        reply = await self._exchange("version")
+        self.fw_version = reply.removeprefix("version ").strip() if reply.startswith("version ") else "unknown"
+        if self.pace:
+            reply = await self._exchange(f"pace {self.pace}")
+            if reply != "ok":
+                raise DeviceError(f"board firmware {self.fw_version} refused 'pace {self.pace}' ({reply}): flash "
+                                  "hid_bridge pace-line or later, or unset BOARD_PACE")
+        if self.links == links:  # no restart in between, else the next command sets it up again
+            self._setup_link = links
+            log.info("board firmware %s, pace %s", self.fw_version, self.pace or "board default")
+
     async def send(self, command: str) -> None:
+        if self._setup_link != self.links and command.split(" ", 1)[0] not in ("ping", "hello", "version", "pace"):
+            await self._setup()
+        reply = await self._exchange(command)
+        if reply != "ok":
+            raise DeviceError(reply or "board disconnected")
+
+    async def _exchange(self, command: str) -> str:
+        """Send one line and return the board's answer line (ok, err ..., version ...)."""
         if not self.connected:
             raise DeviceError("board not connected")
         timeout = self._timeout(command)
@@ -339,8 +373,7 @@ class Device:
         if command != "ping":
             self._last = self._beat  # last real command: the phone's idle time
             log.debug("%s -> %s (%.0f ms)", command, reply, (time.time() - started) * 1000)
-        if reply != "ok":
-            raise DeviceError(reply or "board disconnected")
+        return reply
 
     async def keep_awake(self, idle: float = 25, heartbeat: float = 2, screen=None) -> None:
         """While idle: ping every few seconds, so a board that was unplugged or hung shows as gone within

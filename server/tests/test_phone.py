@@ -198,3 +198,12 @@ def test_aim_correction_is_compensated(tmp_path):
     p = gained(tmp_path, [(0.4, 0.6), (0.5, 0.6)], 0.77)  # 0.1 short in x, then on target
     asyncio.run(p.tap(0.5, 0.6, aim=True))
     assert corrections(p) == [f"move {round(round(0.1 * 427) / 0.77)} 0"]
+
+
+def test_line_moves_need_no_x_compensation(tmp_path):
+    p = gained(tmp_path, [(0.375, 0.575)], 0.77)
+    p.device.line_moves = True  # BOARD_PACE line 1 applied on this link
+    asyncio.run(p.tap(0.375, 0.575, aim=True))
+    sent = len(p.device.sent)
+    asyncio.run(p.tap(0.85, 0.575))
+    assert p.device.sent[sent:] == [f"move {round(0.85 * 427) - round(0.375 * 427)} 0", "click"]

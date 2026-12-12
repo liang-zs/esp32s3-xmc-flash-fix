@@ -304,8 +304,8 @@ class Phone:
     def _paced(self, dx: int, dy: int) -> int:
         """The x units to send so the pointer travels dx (see pure_gain): x travel past |dy| goes in straight
         reports, so that part is stretched by 1 / pure_gain. y is left alone (measured within 0.03 of the height)."""
-        if self.pure_gain == 1.0 or abs(dx) <= abs(dy):
-            return dx
+        if self.pure_gain == 1.0 or abs(dx) <= abs(dy) or getattr(self.device, "line_moves", False):
+            return dx  # straight-line moves (BOARD_PACE line 1) have one report size: nothing to compensate
         straight = abs(dx) - abs(dy)
         return round((abs(dy) + straight / self.pure_gain) * (1 if dx > 0 else -1))
 
