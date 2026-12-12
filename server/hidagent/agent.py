@@ -497,6 +497,17 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
         """The step before the one just recorded was a not-found too: two in a row, so plan again."""
         return len(self.steps) >= 2 and self.steps[-2].get("not_found", False)
 
+    async def _aimed_tap(self, x: float, y: float, fast: bool) -> None:
+        if fast:
+            await self.phone.tap(x, y, aim=True, fast=True)
+        else:
+            await self.phone.tap(x, y, aim=True)
+
+    def _fast_ok(self) -> bool:
+        """FAST_AIM may skip aiming this tap: the phone can (pointer known, few fast taps since the last aimed one)
+        and the last round changed the screen (after a miss the next tap is aimed properly)."""
+        return getattr(self.phone, "fast_aim", False) and self.phone.can_fast() and not self._missed()
+
     def _missed(self) -> bool:
         """The previous round changed nothing on screen, so a tap may have landed off target."""
         return bool(self.steps) and self.steps[-1].get("changed") is False
@@ -653,7 +664,9 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
         )
         p = lambda k: a[k] / 1000  # noqa: E731
         match a["action"]:
-            case "tap": await self.phone.tap(p("x"), p("y"), aim=True)
+            case "tap":
+                a["fast"] = self._fast_ok()
+                await self._aimed_tap(p("x"), p("y"), a["fast"])
             case "swipe": await self.phone.swipe(p("x1"), p("y1"), p("x2"), p("y2"))
             case "path": await self.phone.drag([(x / 1000, y / 1000) for x, y in a["points"]])
             case "circle": await self.phone.drag(circle(p("x"), p("y"), p("r"), self.screen.aspect))
@@ -670,7 +683,8 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
                     # aim at the first key only: the aimed first tap puts the pointer where the next short moves
                     # start from (each aim costs ~1.3 s; 128 x 37 = was 42 s of pressing). The later keys are still
                     # looked at once before the click and fixed if a quarter key off (KEY_CHECK, see _press_key).
-                    hit = await self._press_key(label, x, y, aim=i == 0)
+                    fast = {"fast": True} if i == 0 and self._fast_ok() else {}  # FAST_AIM: the first key too
+                    hit = await self._press_key(label, x, y, aim=i == 0, **fast)
                     # iPhone 11, 2026-11-18: the first key of a sequence was lost 3 times in one run (128 came
                     # out as 28; not reproduced in 10 later sequences). A digit always changes the display, so one
                     # more tap is safe; operators and C/AC are never repeated (twice can change the meaning).
@@ -692,7 +706,8 @@ class Agent(LocateMixin, HomeMixin, KeyboardMixin):
                 if spot is None:
                     raise NotFound(f"tapon: could not find {a['what']!r} on screen")
                 a["taps"] = [spot]
-                await self.phone.tap(spot[0] / 1000, spot[1] / 1000, aim=True)
+                a["fast"] = self._fast_ok()
+                await self._aimed_tap(spot[0] / 1000, spot[1] / 1000, a["fast"])
             case "back": await self.phone.go_back()
             case "wait": pass
             case other: raise ValueError(f"unknown action {other!r}")

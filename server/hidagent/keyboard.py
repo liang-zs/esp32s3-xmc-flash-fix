@@ -19,7 +19,7 @@ PORTRAIT_WAIT = 2.0  # a landscape frame mid-task can be a mirroring glitch: wai
 class KeyboardMixin:
     """Part of Agent (see agent.py): uses its phone, screen, actor, usage, trace and grid."""
 
-    async def _press_key(self, label: str, x: int, y: int, aim: bool = True) -> bool | None:
+    async def _press_key(self, label: str, x: int, y: int, aim: bool = True, fast: bool = False) -> bool | None:
         """Tap one keypad key; True when the screen changed (a digit shows up on the display). A key that is not
         aimed at is still looked at once before the click (KEY_CHECK): a relative move can land a row off.
         KEY_OPEN=1: a key that is not aimed at is clicked without a look before or after, and None (unknown) comes
@@ -27,7 +27,8 @@ class KeyboardMixin:
         after the whole sequence, and the task's own answer check reads the display."""
         before, started = self.screen.frame, time.time()
         if aim:
-            await self.phone.tap(x / 1000, y / 1000, aim=True)
+            await (self.phone.tap(x / 1000, y / 1000, aim=True, fast=True) if fast else
+                   self.phone.tap(x / 1000, y / 1000, aim=True))
         elif self.key_open:
             await self.phone.tap(x / 1000, y / 1000)
             log.info("[PRESS] %s at (%d, %d): open, not looked at, %.2f s", label, x, y, time.time() - started)

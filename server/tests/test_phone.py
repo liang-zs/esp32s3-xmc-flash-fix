@@ -207,3 +207,31 @@ def test_line_moves_need_no_x_compensation(tmp_path):
     sent = len(p.device.sent)
     asyncio.run(p.tap(0.85, 0.575))
     assert p.device.sent[sent:] == [f"move {round(0.85 * 427) - round(0.375 * 427)} 0", "click"]
+
+
+def test_fast_aim_goes_straight_from_a_known_pointer_then_aims_again(tmp_path):
+    from hidagent.phone import FAST_MAX
+    p = gained(tmp_path, [(0.3, 0.3)] * 2, 1.0)
+    p.fast_aim = True
+    assert not p.can_fast()                       # pointer unknown: the first precise tap is aimed
+    asyncio.run(p.tap(0.3, 0.3, aim=True, fast=True))
+    assert p.device.sent[0] == "home" and p.can_fast()
+    for i in range(FAST_MAX):                     # then straight from there: no home, no look
+        sent = len(p.device.sent)
+        asyncio.run(p.tap(0.5, 0.4 + i / 10, aim=True, fast=True))
+        later = p.device.sent[sent:]
+        assert "home" not in later and len([s for s in later if s.startswith("move")]) == 1
+    assert not p.can_fast()                       # FAST_MAX fast taps: the next one is aimed again
+    sent = len(p.device.sent)
+    asyncio.run(p.tap(0.3, 0.3, aim=True, fast=True))
+    assert "home" in p.device.sent[sent:] and p.can_fast()
+
+
+def test_fast_aim_off_or_new_link_means_aiming(tmp_path):
+    p = gained(tmp_path, [(0.3, 0.3)] * 3, 1.0)
+    asyncio.run(p.tap(0.3, 0.3, aim=True))
+    assert not p.can_fast()                       # FAST_AIM off
+    p.fast_aim = True
+    assert p.can_fast()
+    p.device.links += 1                           # the board reconnected: where the pointer is is unknown
+    assert not p.can_fast()

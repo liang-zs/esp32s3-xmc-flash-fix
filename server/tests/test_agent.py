@@ -664,3 +664,22 @@ def test_type_turns_full_width_punctuation_into_ascii():
     assert parse_actions("DO: type Ｈｉ，ｙｏｕ？")[0]["text"] == "Hi,you?"
     with pytest.raises(ValueError, match="pinyin"):  # Chinese characters still go through pinyin
         parse_actions("DO: type 你好！")
+
+
+def test_fast_aim_is_not_used_right_after_a_tap_that_changed_nothing():
+    from hidagent.agent import Agent
+    from hidagent.debug import Trace
+
+    class Phone:
+        fast_aim = True
+        def can_fast(self):
+            return True
+
+    agent = Agent(phone=Phone(), screen=None, actor=None, planner=None, trace=Trace(None))
+    assert agent._fast_ok()
+    agent.steps = [{"action": "tap", "changed": False}]
+    assert not agent._fast_ok()   # a miss: the next tap is aimed properly
+    agent.steps = [{"action": "tap", "changed": True}]
+    assert agent._fast_ok()
+    Phone.fast_aim = False
+    assert not agent._fast_ok()

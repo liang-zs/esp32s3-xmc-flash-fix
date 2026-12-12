@@ -33,6 +33,7 @@ screen = Screen(os.environ.get("AIRPLAY_NAME", "iPhone Agent"))
 # each pacing moves the pointer differently, so each has its own calibration (the old file = board default pacing)
 CALIBRATION = DATA_DIR / (f"calibration.pace-{BOARD_PACE.replace(' ', '-')}.json" if BOARD_PACE else "calibration.json")
 phone = Phone(device, CALIBRATION, screen, pure_gain=float(os.environ.get("X_PURE_GAIN") or 1.0))
+phone.fast_aim = os.environ.get("FAST_AIM") == "1"  # precise taps straight from a known pointer (see phone.FAST_MAX)
 agent = Agent(phone, screen, LLM.from_env("ACTOR"), LLM.from_env("PLANNER"),
               Trace(DATA_DIR / "traces" if DEBUG else None),
               runs_file=DATA_DIR / "runs.jsonl",

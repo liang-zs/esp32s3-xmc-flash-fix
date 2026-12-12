@@ -40,6 +40,10 @@ KEY_CHECK_ROUNDS = 2
 # from moves out of the corner, whose x travel is all diagonal, so x travel in straight reports falls short:
 # iPhone 11 iOS 26, 2026-12-12, tools/relmove_bench.py: it lands at 0.770x (n=18, residual <= 0.015 of the width;
 # 8 -> x on Calculator was 0.12 short). pure_gain = that factor; 1.0 = no compensation.
+# FAST_AIM: a precise tap may skip the corner and the look (~3.5 s of a 4.4 s tap, iPhone 11 2026-12-12) and go
+# straight from where the pointer is, when that is known; relative moves pile up error, so after this many such taps
+# the next one is aimed properly again (as is any tap after one that changed nothing, see Agent._do).
+FAST_MAX = 3
 DRIFT_CONFIRM = 3       # big misses on one axis, all the same way and each confirmed by the next round, refit the span
 
 
@@ -49,6 +53,8 @@ class Phone:
         if not 0.5 < pure_gain <= 1.5:
             raise ValueError(f"pure_gain {pure_gain} out of range")
         self.pure_gain = pure_gain
+        self.fast_aim = False  # FAST_AIM=1 (app.py)
+        self._fast_run = 0     # precise taps done the fast way since the last aimed one
         # mouse units needed to cross the full screen width / height
         saved = json.loads(calibration_file.read_text()) if calibration_file.exists() else None
         self.span = {"w": saved["w"], "h": saved["h"]} if saved else None
@@ -121,11 +127,24 @@ class Phone:
         """Calibration plus the observed landings, so the correction survives a restart."""
         self._file.write_text(json.dumps({**self.span, "seen": {k: list(v) for k, v in self._seen.items()}}))
 
-    async def point(self, x: float, y: float, aim: bool = False, check: float | None = None) -> None:
+    def can_fast(self) -> bool:
+        """A precise tap may go straight from here: FAST_AIM on, the pointer position known on this link, and fewer
+        than FAST_MAX fast taps since the last aimed one."""
+        return (self.fast_aim and self._pos is not None and self._link == self.device.links
+                and self._fast_run < FAST_MAX)
+
+    async def point(self, x: float, y: float, aim: bool = False, check: float | None = None,
+                    fast: bool = False) -> None:
         """aim: from the corner, then find the pointer and fix it to AIM_TOLERANCE (and learn from the landing).
         check: straight from where the pointer is, then look once and fix it only if off by more than `check`."""
         if not self.calibrated:
             raise RuntimeError("pointer not calibrated")
+        if aim and fast and self.can_fast():  # straight from here, no corner, no look; the caller checks the result
+            self._fast_run += 1
+            await self._move_to(self._dx(x), self._dy(y), rehome=False)
+            return
+        if aim:
+            self._fast_run = 0
         aim = aim and self.screen is not None
         check = check if self.screen is not None and not aim else None
         if aim:  # start from the corner: iOS pointer motion depends on the path (acceleration), so a precise
@@ -316,9 +335,10 @@ class Phone:
         await self.device.send("home")
         self._pos, self._moves = (0, 0), 0
 
-    async def tap(self, x: float, y: float, aim: bool = False, check: float | None = None) -> None:
-        """aim=True finds the pointer on screen first (slower); worth it when a tap just missed. check: see point."""
-        await self.point(x, y, aim, check)
+    async def tap(self, x: float, y: float, aim: bool = False, check: float | None = None, fast: bool = False) -> None:
+        """aim=True finds the pointer on screen first (slower); worth it when a tap just missed. check: see point.
+        fast=True with aim: skip the aiming when can_fast() (FAST_AIM)."""
+        await self.point(x, y, aim, check, fast)
         await self.device.send("click")
         await asyncio.sleep(TAP_GAP)
 
