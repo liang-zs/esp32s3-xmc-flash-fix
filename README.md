@@ -90,6 +90,10 @@ uv run --env-file .env python -m hidagent
 | `DEVICE_SERIAL` | — | 板子走 USB 串口：串口路径（如 `/dev/cu.usbserial-110`），或 `auto` 自动找（CP210x / CH34x / FTDI）；串口在线时板子不再连 Wi-Fi，服务器也拒绝 Wi-Fi 接入 |
 | `AIRPLAY_NAME` | `iPhone Agent` | 投屏列表里显示的名字 |
 | `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` | — | 任意 OpenAI 兼容视觉模型；`ACTOR_*` / `PLANNER_*` 可按角色覆盖 |
+| `BOARD_PACE` | — | 板子移动节奏 `<步长> <间隔ms> <直线0/1>`，需要 hid_bridge `pace-line`（0.3.0）或之后的固件；推荐 `10 2 1`。每种节奏单独一个标定文件，用 `tools/fit_span.py --pace "10 2 1"` 标定。不设 = 板子默认节奏 |
+| `KEY_OPEN` | — | `1` = 计算器式连续按键第一个之后不再逐个确认，整串按完看一次（每键约 0.3–0.5 s） |
+| `FAST_AIM` | — | `1` = 精确点击不找指针直接点（从已知位置或屏幕角出发），点了没变化的下一次才闭环瞄准。会点错的 App（支付、发送、删除）不要开 |
+| `X_PURE_GAIN` | — | 只用于旧固件/默认节奏：补偿纯横向移动少走的比例（iPhone 11 iOS 26 实测 0.77） |
 | `ACTOR_FAST_BODY` | — | 常规步骤不推理（DeepSeek：`{"thinking": {"type": "disabled"}}`）；删掉即一直推理 |
 | `ACTOR_GRID` | — | `1` 时给执行模型的截图画 100 单位坐标网格（trace 里保存原图） |
 | `MACROS` | — | `1` 时同一任务成功过就先回放上次的动作（`~/.hidagent/macros.json`），每轮先用本机识别核对画面，对不上即停，交回正常流程；完成与否仍由执行模型看画面判定。需要本机识别可用；跑回归基线时别开 |
