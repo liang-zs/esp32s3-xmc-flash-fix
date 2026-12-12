@@ -153,3 +153,48 @@ def test_one_target_missed_again_fits_the_scale_alone(tmp_path):
     for _ in range(3):
         asyncio.run(p.tap(0.14, 0.77, aim=True))
     assert p.span["h"] == round(939 / (0.65 / 0.77))
+
+
+def gained(tmp_path, landings, gain):
+    (tmp_path / "c.json").write_text(json.dumps({"w": 427, "h": 939}))
+    p = Phone(Device(), tmp_path / "c.json", screen=object(), pure_gain=gain)
+    spots = iter(landings)
+
+    async def spot(nudge, shift, near, wait=0.6):
+        return next(spots)
+
+    p._spot = spot
+    return p
+
+
+def test_paced_stretches_only_the_straight_x_travel():
+    # iPhone 11 iOS 26, 2026-12-12: x travel in straight 10-unit reports lands at 0.77x; diagonal travel is on span
+    p = Phone(Device(), __import__("pathlib").Path("/nonexistent"), pure_gain=0.77)
+    assert p._paced(203, 0) == round(203 / 0.77)        # Calculator 8 -> x: all straight
+    assert p._paced(-100, 222) == -100                    # x -> 3: all diagonal
+    assert p._paced(105, -17) == round(17 + 88 / 0.77)    # 1 -> 2: 17 diagonal, 88 straight
+    assert p._paced(-301, 100) == -round(100 + 201 / 0.77)
+    assert Phone(Device(), __import__("pathlib").Path("/nonexistent"))._paced(203, 0) == 203  # default: off
+
+
+def test_pure_gain_out_of_range_is_refused():
+    import pytest
+    with pytest.raises(ValueError):
+        Phone(Device(), __import__("pathlib").Path("/nonexistent"), pure_gain=0.2)
+
+
+def test_relative_key_move_is_compensated_but_the_corner_move_is_not(tmp_path):
+    p = gained(tmp_path, [(0.375, 0.575)], 0.77)
+    asyncio.run(p.tap(0.375, 0.575, aim=True))          # from the corner: the learned line, no compensation
+    assert p.device.sent[:2] == ["home", f"move {round(0.375 * 427)} {round(0.575 * 939)}"]
+    sent = len(p.device.sent)
+    asyncio.run(p.tap(0.85, 0.575))                       # open key move, straight right
+    later = p.device.sent[sent:]
+    dx = round(0.85 * 427) - round(0.375 * 427)
+    assert later == [f"move {round(dx / 0.77)} 0", "click"]
+
+
+def test_aim_correction_is_compensated(tmp_path):
+    p = gained(tmp_path, [(0.4, 0.6), (0.5, 0.6)], 0.77)  # 0.1 short in x, then on target
+    asyncio.run(p.tap(0.5, 0.6, aim=True))
+    assert corrections(p) == [f"move {round(round(0.1 * 427) / 0.77)} 0"]

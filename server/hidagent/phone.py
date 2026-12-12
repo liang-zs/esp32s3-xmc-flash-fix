@@ -35,12 +35,20 @@ MAX_MISS = 0.06         # bigger misses are still corrected, but not learned fro
 # fixed when off by more than this (a quarter of a calculator key); no rehoming, nothing learned from it.
 KEY_CHECK = 0.025
 KEY_CHECK_ROUNDS = 2
+# The board paces a move in reports of at most 10 units per axis: while both axes still have travel left a report is
+# diagonal (|v| ~14), after that straight (|v| 10), and iOS accelerates the bigger reports more. The span width comes
+# from moves out of the corner, whose x travel is all diagonal, so x travel in straight reports falls short:
+# iPhone 11 iOS 26, 2026-12-12, tools/relmove_bench.py: it lands at 0.770x (n=18, residual <= 0.015 of the width;
+# 8 -> x on Calculator was 0.12 short). pure_gain = that factor; 1.0 = no compensation.
 DRIFT_CONFIRM = 3       # big misses on one axis, all the same way and each confirmed by the next round, refit the span
 
 
 class Phone:
-    def __init__(self, device: Device, calibration_file: Path, screen=None):
+    def __init__(self, device: Device, calibration_file: Path, screen=None, pure_gain: float = 1.0):
         self.device, self._file, self.screen = device, calibration_file, screen
+        if not 0.5 < pure_gain <= 1.5:
+            raise ValueError(f"pure_gain {pure_gain} out of range")
+        self.pure_gain = pure_gain
         # mouse units needed to cross the full screen width / height
         saved = json.loads(calibration_file.read_text()) if calibration_file.exists() else None
         self.span = {"w": saved["w"], "h": saved["h"]} if saved else None
@@ -145,6 +153,32 @@ class Phone:
         nudge = NUDGE if x < 0.9 else -NUDGE
         return await self._spot(nudge, nudge / self.span["w"], (x, y))
 
+    async def relmove(self, x0: float, y0: float, x1: float, y1: float, split: bool = False,
+                      paced: bool = False) -> dict:
+        """Debug: aim at (x0, y0), then make the plain relative move a later keypad key gets (no aiming) to
+        (x1, y1) and report where the pointer really landed, with how long the move and the look took.
+        split=True moves x first, then y, so every report is a straight 10-unit step (no diagonal ones).
+        paced=True sends the x units _paced() gives (the compensation a real key move gets)."""
+        if not self.calibrated or self.screen is None:
+            raise RuntimeError("pointer not calibrated or no screen")
+        await self.point(x0, y0, aim=True)
+        dx = round((x1 - x0) * self.span["w"])
+        dy = round((y1 - y0) * self.span["h"])
+        started = time.time()
+        if split:
+            await self.device.send(f"move {self._paced(dx, 0) if paced else dx} 0")
+            await self.device.send(f"move 0 {dy}")
+        else:
+            await self.device.send(f"move {self._paced(dx, dy) if paced else dx} {dy}")
+        moved = time.time() - started
+        self._pos = None  # experiment: the next gesture re-homes
+        nudge = NUDGE if x1 < 0.9 else -NUDGE
+        found = await self._spot(nudge, nudge / self.span["w"], (x1, y1))
+        return {"from": [x0, y0], "to": [x1, y1], "units": [dx, dy], "split": split, "paced": paced,
+                "move_s": round(moved, 3),
+                "found": list(found) if found else None,
+                "error": [round(found[0] - x1, 3), round(found[1] - y1, 3)] if found else None}
+
     async def _spot(self, nudge: int, shift: float, near: tuple[float, float] | None,
                     wait: float = 0.6) -> tuple[float, float] | None:
         """Wiggle the pointer right and back and find it from the two frames after each move.
@@ -201,7 +235,7 @@ class Phone:
             if abs(fx - x) <= tolerance and abs(fy - y) <= tolerance:
                 return
             dx, dy = round((x - fx) * self.span["w"]), round((y - fy) * self.span["h"])
-            await self.device.send(f"move {dx} {dy}")
+            await self.device.send(f"move {self._paced(dx, dy)} {dy}")
             self._pos = (self._pos[0] + dx, self._pos[1] + dy)
 
     def _note_drift(self, axis: str, commanded: float, landed: float, target: float) -> None:
@@ -255,13 +289,25 @@ class Phone:
         if self._link != self.device.links:  # new link: a dropped gesture may have left the button down
             await self.device.send("release")
             self._pos, self._link = None, self.device.links
-        if self._pos is None or (rehome and self._moves >= REHOME_EVERY):
+        homed = self._pos is None or (rehome and self._moves >= REHOME_EVERY)
+        if homed:
             await self.device.send("home")
             self._pos, self._moves = (0, 0), 0
         x, y = self._pos
         self._pos = None  # unknown until the move succeeds
-        await self.device.send(f"move {tx - x} {ty - y}")
+        # out of the corner the learned line (_fix) already covers the landing, and the straight-report model
+        # over-predicts there (2026-12-12: (0.5, 0.097) from the corner was 0.02 short, the model says 0.057)
+        dx = tx - x if homed else self._paced(tx - x, ty - y)
+        await self.device.send(f"move {dx} {ty - y}")
         self._pos, self._moves = (tx, ty), self._moves + 1
+
+    def _paced(self, dx: int, dy: int) -> int:
+        """The x units to send so the pointer travels dx (see pure_gain): x travel past |dy| goes in straight
+        reports, so that part is stretched by 1 / pure_gain. y is left alone (measured within 0.03 of the height)."""
+        if self.pure_gain == 1.0 or abs(dx) <= abs(dy):
+            return dx
+        straight = abs(dx) - abs(dy)
+        return round((abs(dy) + straight / self.pure_gain) * (1 if dx > 0 else -1))
 
     async def reset(self) -> None:
         """Let go of the button and re-home the pointer, whatever state a gesture left."""

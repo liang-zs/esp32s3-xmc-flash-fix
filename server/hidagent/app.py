@@ -26,7 +26,8 @@ DEBUG = os.environ.get("HIDAGENT_DEBUG") == "1"
 
 device = Device(key=os.environ.get("LINK_KEY", ""))
 screen = Screen(os.environ.get("AIRPLAY_NAME", "iPhone Agent"))
-phone = Phone(device, DATA_DIR / "calibration.json", screen)
+# x travel in straight reports lands short (see phone.py); iPhone 11 iOS 26: 0.77. Unset: no compensation
+phone = Phone(device, DATA_DIR / "calibration.json", screen, pure_gain=float(os.environ.get("X_PURE_GAIN") or 1.0))
 agent = Agent(phone, screen, LLM.from_env("ACTOR"), LLM.from_env("PLANNER"),
               Trace(DATA_DIR / "traces" if DEBUG else None),
               runs_file=DATA_DIR / "runs.jsonl",
@@ -294,6 +295,28 @@ async def debug_locate(p: Locate):
     except (DeviceError, RuntimeError) as e:
         raise HTTPException(409, str(e)) from e
     return {"target": [p.x, p.y], "found": list(found) if found else None}
+
+
+class RelMove(BaseModel):
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    split: bool = False
+    paced: bool = False
+
+
+@app.post("/api/debug/relmove")
+async def debug_relmove(p: RelMove):
+    """Debug only: aim at (x0, y0), move relatively to (x1, y1) without aiming, report the landing."""
+    if not DEBUG:
+        raise HTTPException(404)
+    if agent.running:
+        raise HTTPException(409, "stop agent before testing")
+    try:
+        return await phone.relmove(p.x0, p.y0, p.x1, p.y1, p.split, p.paced)
+    except (DeviceError, RuntimeError) as e:
+        raise HTTPException(409, str(e)) from e
 
 
 @app.post("/api/debug/pointer-frames")
