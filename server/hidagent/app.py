@@ -31,7 +31,11 @@ device = Device(key=os.environ.get("LINK_KEY", ""), pace=BOARD_PACE)
 screen = Screen(os.environ.get("AIRPLAY_NAME", "iPhone Agent"))
 # x travel in straight reports lands short (see phone.py); iPhone 11 iOS 26: 0.77. Unset: no compensation
 # each pacing moves the pointer differently, so each has its own calibration (the old file = board default pacing)
-CALIBRATION = DATA_DIR / (f"calibration.pace-{BOARD_PACE.replace(' ', '-')}.json" if BOARD_PACE else "calibration.json")
+def calibration_file(pace: str) -> Path:
+    return DATA_DIR / (f"calibration.pace-{pace.replace(' ', '-')}.json" if pace else "calibration.json")
+
+
+CALIBRATION = calibration_file(BOARD_PACE)
 phone = Phone(device, CALIBRATION, screen, pure_gain=float(os.environ.get("X_PURE_GAIN") or 1.0))
 phone.fast_aim = os.environ.get("FAST_AIM") == "1"  # precise taps straight from a known pointer (see phone.FAST_MAX)
 agent = Agent(phone, screen, LLM.from_env("ACTOR"), LLM.from_env("PLANNER"),
@@ -329,6 +333,27 @@ async def debug_relmove(p: RelMove):
         return await phone.relmove(p.x0, p.y0, p.x1, p.y1, p.split, p.paced)
     except (DeviceError, RuntimeError) as e:
         raise HTTPException(409, str(e)) from e
+
+
+class Pace(BaseModel):
+    pace: str
+
+
+@app.post("/api/debug/pace")
+async def debug_pace(p: Pace):
+    """Debug only: switch BOARD_PACE without a restart (and its calibration file); "" = board default pacing.
+    The board gets it before the next gesture; runs record it under switches."""
+    if not DEBUG:
+        raise HTTPException(404)
+    if agent.running:
+        raise HTTPException(409, "stop agent before testing")
+    pace = " ".join(p.pace.split())
+    device.pace, device._setup_link = pace, -1
+    if not pace:  # back to the boot pacing: the board keeps a pace until it restarts, so set the boot one
+        device.pace = "10 8 0"
+    phone.load(calibration_file(pace))
+    agent.run_tags["switches"] = {**agent.run_tags["switches"], "BOARD_PACE": device.pace}
+    return {"ok": True, "pace": device.pace, "calibrated": phone.calibrated, "span": phone.span}
 
 
 @app.post("/api/debug/pointer-frames")

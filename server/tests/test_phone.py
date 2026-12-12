@@ -209,29 +209,36 @@ def test_line_moves_need_no_x_compensation(tmp_path):
     assert p.device.sent[sent:] == [f"move {round(0.85 * 427) - round(0.375 * 427)} 0", "click"]
 
 
-def test_fast_aim_goes_straight_from_a_known_pointer_then_aims_again(tmp_path):
+def test_fast_aim_never_looks_and_restarts_from_the_corner(tmp_path):
     from hidagent.phone import FAST_MAX
-    p = gained(tmp_path, [(0.3, 0.3)] * 2, 1.0)
+    p = gained(tmp_path, [], 1.0)                 # no landings: any look would fail the test
     p.fast_aim = True
-    assert not p.can_fast()                       # pointer unknown: the first precise tap is aimed
-    asyncio.run(p.tap(0.3, 0.3, aim=True, fast=True))
-    assert p.device.sent[0] == "home" and p.can_fast()
-    for i in range(FAST_MAX):                     # then straight from there: no home, no look
+    assert p.can_fast()
+    asyncio.run(p.tap(0.3, 0.3, aim=True, fast=True))   # pointer unknown: from the corner, no look
+    assert p.device.sent[:2] == ["home", f"move {round(0.3 * 427)} {round(0.3 * 939)}"]
+    for i in range(FAST_MAX - 1):                 # then relative from there
         sent = len(p.device.sent)
         asyncio.run(p.tap(0.5, 0.4 + i / 10, aim=True, fast=True))
-        later = p.device.sent[sent:]
-        assert "home" not in later and len([s for s in later if s.startswith("move")]) == 1
-    assert not p.can_fast()                       # FAST_MAX fast taps: the next one is aimed again
-    sent = len(p.device.sent)
-    asyncio.run(p.tap(0.3, 0.3, aim=True, fast=True))
-    assert "home" in p.device.sent[sent:] and p.can_fast()
+        assert "home" not in p.device.sent[sent:]
+    sent = len(p.device.sent)                     # FAST_MAX done: from the corner again
+    asyncio.run(p.tap(0.5, 0.5, aim=True, fast=True))
+    assert p.device.sent[sent] == "home"
 
 
-def test_fast_aim_off_or_new_link_means_aiming(tmp_path):
+def test_fast_aim_off_or_uncalibrated_means_aiming(tmp_path):
     p = gained(tmp_path, [(0.3, 0.3)] * 3, 1.0)
-    asyncio.run(p.tap(0.3, 0.3, aim=True))
     assert not p.can_fast()                       # FAST_AIM off
     p.fast_aim = True
     assert p.can_fast()
-    p.device.links += 1                           # the board reconnected: where the pointer is is unknown
+    p.span = None                                 # not calibrated
     assert not p.can_fast()
+
+
+def test_line_moves_go_x_then_y(tmp_path):
+    p = gained(tmp_path, [(0.3, 0.3)], 1.0)
+    p.device.line_moves = True
+    asyncio.run(p.tap(0.3, 0.3, aim=True))
+    assert p.device.sent[:3] == ["home", f"move {round(0.3 * 427)} 0", f"move 0 {round(0.3 * 939)}"]
+    sent = len(p.device.sent)
+    asyncio.run(p.tap(0.3, 0.5))                  # straight down: no empty x move
+    assert p.device.sent[sent:] == [f"move 0 {round(0.5 * 939) - round(0.3 * 939)}", "click"]

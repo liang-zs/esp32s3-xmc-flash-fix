@@ -26,6 +26,10 @@ IME_SWITCH = 0.4        # seconds for iOS to switch keyboards / show pinyin cand
 TAP_GAP = 0.15          # seconds to stay still after a click, so iOS sees a finished tap, not the start of a drag
 DOUBLE_GAP = 0.08       # seconds between the two clicks of a double tap (iOS default double-tap timeout ~0.3 s)
 NUDGE = 12              # mouse units the pointer is wiggled by to find it on screen
+# straight-line moves (BOARD_PACE line 1) split 12 units into two 6-unit reports, which iOS barely accelerates: the
+# wiggle hardly showed and calibration found no pointer (iPhone 11 iOS 26, 2026-12-12, 2/2). Two full 10-unit reports
+# move it like every other move does.
+LINE_NUDGE = 20
 AIM_TOLERANCE = 0.008   # screen fraction; a bigger miss is corrected before pressing
 AIM_ROUNDS = 3          # find-and-correct rounds before pressing anyway (each correction is a move that can miss too)
 SPOT_WAIT = 0.55        # seconds after a wiggle before its frame is used (AirPlay shows it ~0.2-0.35 s later)
@@ -40,9 +44,10 @@ KEY_CHECK_ROUNDS = 2
 # from moves out of the corner, whose x travel is all diagonal, so x travel in straight reports falls short:
 # iPhone 11 iOS 26, 2026-12-12, tools/relmove_bench.py: it lands at 0.770x (n=18, residual <= 0.015 of the width;
 # 8 -> x on Calculator was 0.12 short). pure_gain = that factor; 1.0 = no compensation.
-# FAST_AIM: a precise tap may skip the corner and the look (~3.5 s of a 4.4 s tap, iPhone 11 2026-12-12) and go
-# straight from where the pointer is, when that is known; relative moves pile up error, so after this many such taps
-# the next one is aimed properly again (as is any tap after one that changed nothing, see Agent._do).
+# FAST_AIM: a precise tap skips the look (~3.5 s of a 4.4 s tap, iPhone 11 2026-12-12) and goes straight from where
+# the pointer is; when that is unknown, or after this many such taps (relative moves pile up error), it starts from the
+# corner instead, still without a look: out of the corner a calibrated straight-line pacing lands within 0.012 of the
+# target (BOARD_PACE 10 2 1, held-out targets, n=5). A tap after one that changed nothing is aimed (Agent._fast_ok).
 FAST_MAX = 3
 DRIFT_CONFIRM = 3       # big misses on one axis, all the same way and each confirmed by the next round, refit the span
 
@@ -55,19 +60,25 @@ class Phone:
         self.pure_gain = pure_gain
         self.fast_aim = False  # FAST_AIM=1 (app.py)
         self._fast_run = 0     # precise taps done the fast way since the last aimed one
+        self._moves = 0
+        self._link = 0  # device.links when the pointer was last homed
+        self.load(calibration_file)
+        # big first-round misses (commanded fraction, landed) that the correction round confirmed were real:
+        # the span itself has drifted (iPhone 11, 2026-12-10: height 939 -> ~1188 units), which the line fit
+        # through small misses cannot follow, so enough of them refit the span (_refit)
+        self._drift = {"x": [], "y": []}
+
+    def load(self, calibration_file: Path) -> None:
+        """Use this calibration file from now on (each pacing has its own); the pointer position is forgotten."""
+        self._file = calibration_file
         # mouse units needed to cross the full screen width / height
         saved = json.loads(calibration_file.read_text()) if calibration_file.exists() else None
         self.span = {"w": saved["w"], "h": saved["h"]} if saved else None
         self._pos = None  # pointer position in mouse units; None = unknown
-        self._moves = 0
-        self._link = 0  # device.links when the pointer was last homed
         # where the pointer really landed (seen on screen) for the screen fraction we aimed at, per axis;
         # a straight-line fit through them corrects every later move, so taps get better as the agent works
         self._seen = {axis: deque(map(tuple, (saved or {}).get("seen", {}).get(axis, [])), maxlen=12)
                       for axis in ("x", "y")}
-        # big first-round misses (commanded fraction, landed) that the correction round confirmed were real:
-        # the span itself has drifted (iPhone 11, 2026-12-10: height 939 -> ~1188 units), which the line fit
-        # through small misses cannot follow, so enough of them refit the span (_refit)
         self._drift = {"x": [], "y": []}
 
     @property
@@ -86,7 +97,7 @@ class Phone:
         seen = []
         for units in CALIBRATION_STOPS:
             step = units - (seen[-1][0] if seen else 0)
-            await self.device.send(f"move {step} {step}")
+            await self._send_move(step, step)
             found = await self._find_pointer() if self.screen is not None and self.screen.live else None
             if not found:
                 break
@@ -97,7 +108,7 @@ class Phone:
             log.info("calibration: pointer not found on screen, waiting for a click")
             if not seen:
                 await self.device.send("home")
-                await self.device.send(f"move {CALIBRATION_MOVE} {CALIBRATION_MOVE}")
+                await self._send_move(CALIBRATION_MOVE, CALIBRATION_MOVE)
             return False
         (u1, x1, y1), (u2, x2, y2) = seen
         self.span = {"w": round((u2 - u1) / (x2 - x1)), "h": round((u2 - u1) / (y2 - y1))}
@@ -113,7 +124,8 @@ class Phone:
     async def _find_pointer(self) -> tuple[float, float] | None:
         """Wiggle the pointer and find it anywhere on screen (the span may still be unknown)."""
         await self.screen.settled(quiet=0.2, least=0.3, most=1.5)
-        found = await self._spot(NUDGE, 0.025, None, wait=1.0)
+        nudge = self._nudge
+        found = await self._spot(nudge, 0.025 * nudge / NUDGE, None, wait=1.0)
         return found if found and 0.03 < found[0] < 0.97 and 0.03 < found[1] < 0.97 else None
 
     def finish_calibration(self, x: float, y: float) -> None:
@@ -127,11 +139,13 @@ class Phone:
         """Calibration plus the observed landings, so the correction survives a restart."""
         self._file.write_text(json.dumps({**self.span, "seen": {k: list(v) for k, v in self._seen.items()}}))
 
+    @property
+    def _nudge(self) -> int:
+        return LINE_NUDGE if getattr(self.device, "line_moves", False) else NUDGE
+
     def can_fast(self) -> bool:
-        """A precise tap may go straight from here: FAST_AIM on, the pointer position known on this link, and fewer
-        than FAST_MAX fast taps since the last aimed one."""
-        return (self.fast_aim and self._pos is not None and self._link == self.device.links
-                and self._fast_run < FAST_MAX)
+        """A precise tap may skip the look (FAST_AIM on, the phone calibrated)."""
+        return self.fast_aim and self.calibrated
 
     async def point(self, x: float, y: float, aim: bool = False, check: float | None = None,
                     fast: bool = False) -> None:
@@ -139,9 +153,12 @@ class Phone:
         check: straight from where the pointer is, then look once and fix it only if off by more than `check`."""
         if not self.calibrated:
             raise RuntimeError("pointer not calibrated")
-        if aim and fast and self.can_fast():  # straight from here, no corner, no look; the caller checks the result
+        if aim and fast and self.can_fast():  # no look; the caller checks the result
+            # from the corner when the pointer is unknown (or the link is new) or after FAST_MAX relative ones
+            if self._pos is None or self._link != self.device.links or self._fast_run >= FAST_MAX:
+                self._moves, self._fast_run = REHOME_EVERY, 0
             self._fast_run += 1
-            await self._move_to(self._dx(x), self._dy(y), rehome=False)
+            await self._move_to(self._dx(x), self._dy(y), rehome=True)
             return
         if aim:
             self._fast_run = 0
@@ -163,13 +180,13 @@ class Phone:
             raise RuntimeError("pointer not calibrated or no screen")
         if aim:
             await self.point(x, y, aim=True)
-            nudge = NUDGE if x < 0.9 else -NUDGE
+            nudge = self._nudge if x < 0.9 else -self._nudge
             return await self._spot(nudge, nudge / self.span["w"], (x, y))
         tx = round(min(max(self._fix(x, "x") if fix else x, 0), 1) * self.span["w"])
         ty = round(min(max(self._fix(y, "y") if fix else y, 0), 1) * self.span["h"])
         self._moves = REHOME_EVERY  # from the corner, like a precise tap
         await self._move_to(tx, ty)
-        nudge = NUDGE if x < 0.9 else -NUDGE
+        nudge = self._nudge if x < 0.9 else -self._nudge
         return await self._spot(nudge, nudge / self.span["w"], (x, y))
 
     async def relmove(self, x0: float, y0: float, x1: float, y1: float, split: bool = False,
@@ -191,7 +208,7 @@ class Phone:
             await self.device.send(f"move {self._paced(dx, dy) if paced else dx} {dy}")
         moved = time.time() - started
         self._pos = None  # experiment: the next gesture re-homes
-        nudge = NUDGE if x1 < 0.9 else -NUDGE
+        nudge = self._nudge if x1 < 0.9 else -self._nudge
         found = await self._spot(nudge, nudge / self.span["w"], (x1, y1))
         return {"from": [x0, y0], "to": [x1, y1], "units": [dx, dy], "split": split, "paced": paced,
                 "move_s": round(moved, 3),
@@ -231,7 +248,7 @@ class Phone:
 
         The first landing, straight from the corner, is learned so later moves start closer.
         """
-        nudge = NUDGE if x < 0.9 else -NUDGE  # stay clear of the screen edge
+        nudge = self._nudge if x < 0.9 else -self._nudge  # stay clear of the screen edge
         for round_ in range(rounds):
             found = await self._spot(nudge, nudge / self.span["w"], (x, y))  # near the target first, then anywhere
             if not found:
@@ -254,7 +271,7 @@ class Phone:
             if abs(fx - x) <= tolerance and abs(fy - y) <= tolerance:
                 return
             dx, dy = round((x - fx) * self.span["w"]), round((y - fy) * self.span["h"])
-            await self.device.send(f"move {self._paced(dx, dy)} {dy}")
+            await self._send_move(self._paced(dx, dy), dy)
             self._pos = (self._pos[0] + dx, self._pos[1] + dy)
 
     def _note_drift(self, axis: str, commanded: float, landed: float, target: float) -> None:
@@ -317,8 +334,20 @@ class Phone:
         # out of the corner the learned line (_fix) already covers the landing, and the straight-report model
         # over-predicts there (2026-12-12: (0.5, 0.097) from the corner was 0.02 short, the model says 0.057)
         dx = tx - x if homed else self._paced(tx - x, ty - y)
-        await self.device.send(f"move {dx} {ty - y}")
+        await self._send_move(dx, ty - y)
         self._pos, self._moves = (tx, ty), self._moves + 1
+
+    async def _send_move(self, dx: int, dy: int) -> None:
+        """One relative move. With straight-line moves (BOARD_PACE line 1) x goes first, then y: a diagonal line has
+        smaller reports per axis and lands short in x (iPhone 11 iOS 26, 2026-12-12, relmove_bench n=18: diagonal
+        |ex| max 0.045, x then y 0.022, |ey| 0.018 -> 0.008), for ~0.05 s more per move."""
+        if not getattr(self.device, "line_moves", False):
+            await self.device.send(f"move {dx} {dy}")
+            return
+        if dx:
+            await self.device.send(f"move {dx} 0")
+        if dy or not dx:
+            await self.device.send(f"move 0 {dy}")
 
     def _paced(self, dx: int, dy: int) -> int:
         """The x units to send so the pointer travels dx (see pure_gain): x travel past |dy| goes in straight
