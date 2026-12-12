@@ -75,3 +75,19 @@ def test_tasks_without_a_hint_never_ask():
     tasks = json.loads((Path(__file__).parents[1] / "tools" / "tasks.json").read_text())
     assert [t["id"] for t in tasks if t.get("help_hint")] == ["freeform-smiley"]
     assert tasks[-1]["id"] == "bilibili-search"  # it can end in a landscape video: keep it last
+
+
+def test_verify_reads_the_end_screen_independently(monkeypatch):
+    import hidagent.ocr as ocr
+    monkeypatch.setattr(regress.time, "sleep", lambda s: None)
+
+    class C:
+        def get(self, path):
+            return type("R", (), {"content": b"jpeg"})()
+
+    monkeypatch.setattr(ocr, "read", lambda jpeg: [("General", .5, .1, 1), ("About", .5, .3, 1),
+                                                    ("Software Update", .5, .4, 1)])
+    task = {"verify_all": ["About", "Software Update"]}
+    assert regress.verify(C(), task)[0] is True
+    assert regress.verify(C(), {"verify_any": ["4,736", "4736"]})[0] is False
+    assert regress.verify(C(), {})[0] is None

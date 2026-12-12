@@ -5,7 +5,9 @@
 
 Each run starts from the Home Screen (the agent's AssistiveTouch home). A task passes when the agent finishes
 with `done` and, when the task lists `expect`, its answer contains one of those strings; with `min_actions`, a
-pass in fewer actions is SUSPECT (e.g. an answer left on screen by the previous run). A task with `help_hint`
+pass in fewer actions is SUSPECT (e.g. an answer left on screen by the previous run). With `verify_all` /
+`verify_any` a fresh frame after the run is read by this Mac's OCR, independently of the agent: a PASS whose
+screen does not show those strings becomes UNVERIFIED. A task with `help_hint`
 runs the way the web console does (it pauses and asks before giving up); this script answers "replan" with that
 hint, so the ask-for-help path is covered too, and the row counts the helps. Results are appended to
 ~/.hidagent/regress.jsonl with the git commit, so versions can be compared later.
@@ -64,17 +66,37 @@ def run_agent(c: httpx.Client, text: str, wait: float = 3, help_hint: str = "") 
     return c.get("/api/runs", params={"last": 1}).json()["runs"][-1], s
 
 
+def verify(c: httpx.Client, task: dict) -> tuple[bool | None, list[str]]:
+    """Independent check of the end screen: a fresh frame, read by this Mac's OCR (not the agent, not the model).
+    True when every string in the task's verify_all shows and, with verify_any, one of those; None without either.
+    Run before the teardown."""
+    if not (task.get("verify_all") or task.get("verify_any")):
+        return None, []
+    from hidagent import ocr
+    time.sleep(1.0)  # let the last frame of the run arrive
+    lines = [t for t, *_ in ocr.read(c.get("/api/frame.jpg").content)]
+    text = " | ".join(lines)
+    ok = all(v in text for v in task.get("verify_all", [])) and (
+        not task.get("verify_any") or any(v in text for v in task["verify_any"]))
+    return ok, lines
+
+
 def run_one(c: httpx.Client, task: dict, wait: float = 3) -> dict:
     run, s = run_agent(c, task["task"], wait, task.get("help_hint", ""))
     last = s["agent"]["steps"][-1] if s["agent"]["steps"] else {}
     answer = str(last.get("answer", ""))
     verdict = judge(task, run["result"], answer, run["actions"])
+    verified, seen = verify(c, task)
+    if verified is False and verdict == "PASS":  # the agent says done, the screen does not show it
+        verdict = "UNVERIFIED"
     row = {"id": task["id"], "ok": verdict == "PASS", "verdict": verdict, "result": run["result"],
            "answer": answer[:200],
            "reason": run.get("reason", ""), "seconds": run["seconds"], "actions": run["actions"],
            "calls": run.get("calls"), "fast_calls": run.get("fast_calls"), "llm_s": run.get("llm_s"),
            "cost": run.get("cost"), "helps": run.get("helps", 0),
-           "think": {k: v for k, v in run.items() if k.startswith("think_")}}
+           "think": {k: v for k, v in run.items() if k.startswith("think_")},
+           "verified": verified, "screen_text": seen[:40] if verified is False else [],
+           "fw_version": run.get("fw_version", ""), "switches": run.get("switches", {})}
     if task.get("teardown"):  # undo what the task left on the phone (a test note, a playing video); not scored
         try:
             done, _ = run_agent(c, task["teardown"], wait)

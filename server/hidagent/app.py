@@ -356,6 +356,25 @@ async def debug_pace(p: Pace):
     return {"ok": True, "pace": device.pace, "calibrated": phone.calibrated, "span": phone.span}
 
 
+class Switches(BaseModel):
+    key_open: bool
+    fast_aim: bool
+
+
+@app.post("/api/debug/switches")
+async def debug_switches(p: Switches):
+    """Debug only: turn KEY_OPEN / FAST_AIM on or off without a restart (A/B runs on one server); runs record it."""
+    if not DEBUG:
+        raise HTTPException(404)
+    if agent.running:
+        raise HTTPException(409, "stop agent before testing")
+    agent.key_open, phone.fast_aim = p.key_open, p.fast_aim
+    sw = {k: v for k, v in agent.run_tags["switches"].items() if k not in ("KEY_OPEN", "FAST_AIM")}
+    agent.run_tags["switches"] = {**sw, **({"KEY_OPEN": "1"} if p.key_open else {}),
+                                  **({"FAST_AIM": "1"} if p.fast_aim else {})}
+    return {"ok": True, "switches": agent.run_tags["switches"]}
+
+
 @app.post("/api/debug/pointer-frames")
 async def debug_pointer_frames():
     """测试鼠标移动后，AirPlay 镜像截图的更新时间。"""
